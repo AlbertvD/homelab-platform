@@ -87,26 +87,27 @@ jobs:
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
         continue-on-error: true
 
+      # gitleaks-action v2.3.9 runs the CLI with --report-format sarif
+      # --report-path results.sarif (cwd = workspace) and exits 1 on any leak.
+      # continue-on-error keeps the report/upload steps running; the final step
+      # re-fails on steps.scan.outcome, so a leak (or a scanner error) is never swallowed.
       - name: Parse results
         id: parse
         if: always()
         run: |
-          # Check if report exists
-          if [[ -f "gitleaks-report.json" ]]; then
-            FINDINGS=$(jq 'length' gitleaks-report.json 2>/dev/null || echo "0")
-          else
-            FINDINGS=0
+          FINDINGS=0
+          if [[ -f "results.sarif" ]]; then
+            FINDINGS=$(jq '[.runs[]?.results[]?] | length' results.sarif)
           fi
 
-          echo "findings_count=$FINDINGS" >> $GITHUB_OUTPUT
+          echo "findings_count=$FINDINGS" >> "$GITHUB_OUTPUT"
 
           if [[ "$FINDINGS" -gt 0 ]]; then
             echo "::warning::Gitleaks found $FINDINGS potential secret(s)"
-            echo ""
             echo "=== Findings Summary ==="
-            jq -r '.[] | "- \(.RuleID): \(.File):\(.StartLine)"' gitleaks-report.json 2>/dev/null || true
+            jq -r '.runs[].results[] | "- \(.ruleId): \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)"' results.sarif
           else
-            echo "No secrets detected"
+            echo "No secrets reported in results.sarif"
           fi
 
       - name: Upload scan report
@@ -114,22 +115,22 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: gitleaks-report
-          path: gitleaks-report.json
+          path: results.sarif
           retention-days: 30
           if-no-files-found: ignore
 
       - name: Fail on findings
-        if: inputs.fail_on_leak && steps.parse.outputs.findings_count > 0
+        if: always() && inputs.fail_on_leak && (steps.scan.outcome == 'failure' || steps.parse.outputs.findings_count > 0)
         env:
           FINDINGS_COUNT: ${{ steps.parse.outputs.findings_count }}
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
         run: |
-          echo "::error::Gitleaks detected $FINDINGS_COUNT potential secret(s)"
+          echo "::error::Gitleaks scan outcome=$SCAN_OUTCOME, $FINDINGS_COUNT finding(s) in results.sarif"
           echo ""
           echo "Review the gitleaks-report artifact for details."
+          echo "(outcome=failure with 0 findings means the scanner itself errored; failing closed.)"
           echo ""
-          echo "If these are false positives, you can:"
-          echo "1. Add to .gitleaksignore with commit hash + rule ID"
+          echo "If these are false positives or already-rotated secrets:"
+          echo "1. Add the finding's Fingerprint to .gitleaksignore"
           echo "2. Add inline comment: // gitleaks:allow"
-          echo "3. Create a baseline file and pass baseline_path input"
           exit 1
-
