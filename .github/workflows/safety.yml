@@ -90,8 +90,9 @@ jobs:
 
   gitleaks:
     name: Secret Detection
-    # Pinned to a SHA (not the movable v1 tag); bump when gitleaks.yml changes.
-    uses: AlbertvD/homelab-platform/.github/workflows/gitleaks.yml@cf5f7735eb3512ed2dec00eb45c33fca91131542 # v1
+    # Pinned to a SHA (never a movable tag); bump when gitleaks.yml changes.
+    # 7197046: the scan can fail again (learning-indonesian#874); v1's could not.
+    uses: AlbertvD/homelab-platform/.github/workflows/gitleaks.yml@71970466577d460d17daf567f8e03166ff529c6e # v2
     with:
       runner: ${{ inputs.runner }}
 
