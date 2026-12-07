@@ -52,12 +52,12 @@ jobs:
     needs: resolve-platform
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # Always checked out at the resolved SHA, never restored from actions/cache:
       # a cache entry could be poisoned by PR code and its scripts run with secrets.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AlbertvD/homelab-platform
           ref: ${{ needs.resolve-platform.outputs.platform_sha }}
@@ -73,12 +73,12 @@ jobs:
     needs: resolve-platform
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # Always checked out at the resolved SHA, never restored from actions/cache:
       # a cache entry could be poisoned by PR code and its scripts run with secrets.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AlbertvD/homelab-platform
           ref: ${{ needs.resolve-platform.outputs.platform_sha }}
@@ -99,7 +99,7 @@ jobs:
   semgrep:
     name: SAST
     # Pinned to a SHA (not the movable v1 tag); bump when semgrep.yml changes.
-    uses: AlbertvD/homelab-platform/.github/workflows/semgrep.yml@cf5f7735eb3512ed2dec00eb45c33fca91131542 # v1
+    uses: AlbertvD/homelab-platform/.github/workflows/semgrep.yml@1d5431a369b1d49384f15f7164dc3436d83296e1 # v2
     with:
       runner: ${{ inputs.runner }}
     secrets:
@@ -111,12 +111,12 @@ jobs:
     needs: resolve-platform
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # Always checked out at the resolved SHA, never restored from actions/cache:
       # a cache entry could be poisoned by PR code and its scripts run with secrets.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AlbertvD/homelab-platform
           ref: ${{ needs.resolve-platform.outputs.platform_sha }}
@@ -135,10 +135,10 @@ jobs:
     needs: [resolve-platform, destructive-check, compose-validate, gitleaks, semgrep, lesson-check]
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Always checked out at the resolved SHA, never restored from actions/cache:
       # a cache entry could be poisoned by PR code and its scripts run with secrets.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AlbertvD/homelab-platform
           ref: ${{ needs.resolve-platform.outputs.platform_sha }}
