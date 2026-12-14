@@ -1,0 +1,6 @@
+rules:
+  - id: extra-call
+    languages: [python]
+    severity: ERROR
+    message: sample
+    pattern: sample_warning(...)

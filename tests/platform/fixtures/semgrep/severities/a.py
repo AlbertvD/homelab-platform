@@ -1,0 +1,7 @@
+sample_info(1)
+sample_low(1)
+sample_warning(1)
+sample_medium(1)
+sample_error(1)
+sample_high(1)
+sample_critical(1)
