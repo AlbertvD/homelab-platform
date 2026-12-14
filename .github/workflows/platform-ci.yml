@@ -1,0 +1,36 @@
+# CI for homelab-platform itself: the existing eval self-tests and a secret scan.
+#
+# The self-tests cover the check scripts only partly; more tests follow later.
+#
+# The secret scan calls gitleaks.yml by local path, so a PR that changes that
+# workflow runs its own version of it.
+
+name: Platform CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  self-tests:
+    name: Self-tests
+    # Public repo: GitHub-hosted runners only.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Run eval self-tests
+        run: make test-platform
+
+  secret-scan:
+    name: Secret Scan
+    uses: ./.github/workflows/gitleaks.yml
+    with:
+      runner: ubuntu-latest
