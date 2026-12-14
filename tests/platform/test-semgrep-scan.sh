@@ -50,6 +50,8 @@ check() {
 green() { [[ "$RC" -eq 0 && "$COUNT" == "$1" ]]; }
 red() { [[ "$RC" -eq 1 && "$OUT" == *"$1"* && "$SUMMARY" == *"did not run properly"* ]]; }
 says() { [[ "$SUMMARY" == *"$1"* ]]; }
+says_not() { [[ -n "$SUMMARY" && "$SUMMARY" != *"$1"* ]]; }
+logs() { [[ "$OUT" == *"$1"* ]]; }
 
 # stub <name> <body>: a folder holding a stand-in semgrep, for PATH
 stub() {
@@ -93,6 +95,49 @@ check "an unknown severity counts as highest" green 1
 
 scan clean SEMGREP_SEVERITY=loud "$(stub ok "echo '$(result ERROR)' > \"\$JSON\"")"
 check "an unknown severity input is red" red "unknown severity"
+
+# Files semgrep gave up on: the shape it really writes (level warn, exit 0)
+gave_up() { # gave_up <type> <level> <file> ...: a.py and big.py were scanned
+  local type="$1" level="$2" errors="" file
+  shift 2
+  for file in "$@"; do
+    errors+="${errors:+,}{\"type\":\"$type\",\"level\":\"$level\",\"path\":\"$file\"}"
+  done
+  printf '{"results":[],"paths":{"scanned":["a.py","big.py"]},"errors":[%s]}' "$errors"
+}
+partly() { stub "$1" "echo '$2' > \"\$JSON\""; }
+
+scan clean "$(partly timeout "$(gave_up Timeout warn big.py big.py)")"
+check "one of two files timed out: green" green 0
+check "  ...the headline says so" says "No findings in 2 files, 1 of them not or only partly scanned"
+check "  ...the summary names the file" says '`big.py`'
+check "  ...and so does the log" logs "not or only partly scanned: big.py"
+
+scan clean "$(partly newkind "$(gave_up "Something new" warn big.py)")"
+check "an unknown kind of error counts the same" says "1 of them not or only partly scanned"
+
+scan clean "$(partly alltimeout "$(gave_up Timeout warn a.py big.py)")"
+check "all files timed out: red" red "not or only partly scanned: every file"
+
+scan clean "$(partly errorlevel "$(gave_up "Fatal error" error big.py)")"
+check "an error of level error is red, also with exit code 0" red "semgrep reported an error"
+
+scan clean "$(partly syntax "$(gave_up "Syntax error" warn a.py big.py)")"
+check "files that cannot be parsed are not 'partly scanned'" green 0
+check "  ...only counted as unparsed" says_not "not or only partly"
+
+mkdir "$WORK/ownignore"
+cp "$WORK/clean/a.py" "$WORK/ownignore/"
+echo "src/" > "$WORK/ownignore/.semgrepignore"
+scan ownignore "$(stub ok2 "echo '$(result ERROR)' > \"\$JSON\"")"
+check "an own .semgrepignore is said to decide" says "the repo's own .semgrepignore decides"
+check "  ...instead of the default list" says_not "semgrep skips by default"
+
+scan clean "$(stub ok3 "echo '$(result ERROR)' > \"\$JSON\"")"
+check "nosemgrep is mentioned" says "nosemgrep"
+
+scan clean SEMGREP_EXTRA_RULESETS='p/ok,not valid!' "$(stub ok4 "echo '$(result ERROR)' > \"\$JSON\"")"
+check "an invalid extra ruleset is red" red "invalid extra ruleset"
 
 if ! command -v semgrep >/dev/null; then
   if [[ -n "${CI:-}" ]]; then
@@ -157,6 +202,20 @@ else
 
   scan warning SEMGREP_EXTRA_RULESETS="$WORK/extra-rules.yml"
   check "an extra ruleset is used" green 2
+  scan warning SEMGREP_EXTRA_RULESETS=" $WORK/extra-rules.yml , "
+  check "  ...also with spaces around it" green 2
+
+  # With a 1 MB memory limit the real semgrep gives up on a large file, not on a
+  # small one. The large one is made here so that it is not kept in the repo.
+  lowmemory="$(stub lowmemory "exec '$REAL' \"\$@\" --max-memory 1")"
+  mkdir "$WORK/large" "$WORK/mixed"
+  for _ in $(seq 20000); do echo "sample_info(1)"; done > "$WORK/large/big.py"
+  cp "$WORK/large/big.py" "$WORK/clean/a.py" "$WORK/mixed/"
+  scan large "$lowmemory"
+  check "real semgrep giving up on every file is red" red "not or only partly scanned: every file"
+  scan mixed "$lowmemory"
+  check "real semgrep giving up on one of two files is green" green 0
+  check "  ...and says which" says '`big.py`'
 fi
 
 echo ""

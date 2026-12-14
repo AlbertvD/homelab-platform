@@ -63,13 +63,15 @@ ARGS=(scan --config "$CONFIG"
   --exclude .platform
 )
 
-IFS=',' read -ra EXTRA <<< "${SEMGREP_EXTRA_RULESETS:-}"
+# -d '' reads past newlines, which would otherwise drop the rest unseen.
+IFS=',' read -ra EXTRA -d '' <<< "${SEMGREP_EXTRA_RULESETS:-}" || true
 for ruleset in ${EXTRA[@]+"${EXTRA[@]}"}; do
-  if [[ "$ruleset" =~ ^[a-zA-Z0-9/_.-]+$ ]]; then
-    ARGS+=(--config "$ruleset")
-  else
-    eval_warn "Skipping invalid ruleset: $ruleset"
-  fi
+  ruleset="${ruleset#"${ruleset%%[![:space:]]*}"}"
+  ruleset="${ruleset%"${ruleset##*[![:space:]]}"}"
+  [[ -n "$ruleset" ]] || continue
+  # Skipping it would leave a green scan without rules that were asked for.
+  [[ "$ruleset" =~ ^[a-zA-Z0-9/_.-]+$ ]] || not_properly "invalid extra ruleset '$ruleset'"
+  ARGS+=(--config "$ruleset")
 done
 
 EXCLUDED=""
@@ -94,6 +96,12 @@ fi
 jq -e '(.results | type == "array") and (.paths.scanned | type == "array")' "$JSON" > /dev/null 2>&1 ||
   not_properly "the result file is not a valid result"
 
+# Semgrep can report an error and still exit 0.
+if jq -e 'any(.errors[]?; .level == "error")' "$JSON" > /dev/null; then
+  jq -r '.errors[] | select(.level == "error") | .message' "$JSON" | head -20
+  not_properly "semgrep reported an error"
+fi
+
 SCANNED=$(jq '.paths.scanned | length' "$JSON")
 [[ "$SCANNED" -gt 0 ]] || not_properly "0 files were scanned"
 
@@ -102,23 +110,44 @@ jq --argjson min "$THRESHOLD" "$RANK"'
   [.results[] | select((.extra.severity // "" | rank) >= $min)]' "$JSON" > "$FILTERED"
 COUNT=$(jq 'length' "$FILTERED")
 BELOW=$(($(jq '.results | length' "$JSON") - COUNT))
+PARSE='def parse_error: .type | if type == "array" then .[0] else . end
+  | tostring | test("pars|syntax|lexical"; "i");'
 # Semgrep does not report every file it failed to read, so this is a minimum.
-UNPARSED=$(jq '[.errors[]? | select(.path != null)
-  | select(.type | if type == "array" then .[0] else . end | tostring | test("pars|syntax|lexical"; "i"))
-  | .path] | unique | length' "$JSON")
+UNPARSED=$(jq "$PARSE"'
+  [.errors[]? | select(.path != null and parse_error) | .path] | unique | length' "$JSON")
+# Any other error on a file (time, memory, unknown) means rules did not run on it.
+GAVE_UP="$RESULTS_DIR/gave-up.json"
+jq "$PARSE"'
+  [.errors[]? | select(.path != null and (parse_error | not)) | .path] | unique' "$JSON" > "$GAVE_UP"
+PARTLY=$(jq 'length' "$GAVE_UP")
+if jq -e --slurpfile gave_up "$GAVE_UP" '(.paths.scanned - $gave_up[0]) == []' "$JSON" > /dev/null; then
+  jq -r '.[] | "  not or only partly scanned: \(.)"' "$GAVE_UP"
+  not_properly "not or only partly scanned: every file"
+fi
 
 if [[ "$COUNT" -eq 0 ]]; then
   HEADLINE="No findings in $SCANNED files"
 else
   HEADLINE="$COUNT finding(s) in $SCANNED files"
 fi
+[[ "$PARTLY" -eq 0 ]] || HEADLINE+=", $PARTLY of them not or only partly scanned"
 [[ "$BELOW" -eq 0 ]] || HEADLINE+=" ($BELOW below $SEVERITY not counted)"
-NOT_SCANNED="Not scanned: test folders and other folders semgrep skips by default (such as node_modules and vendor), files over 1 MB and the excluded folders${EXCLUDED:+: $EXCLUDED}."
+# A .semgrepignore of the repo's own replaces semgrep's default list.
+if [[ -f .semgrepignore ]]; then
+  SKIPPED="what the repo's own .semgrepignore decides"
+else
+  SKIPPED="test folders and other folders semgrep skips by default (such as node_modules and vendor)"
+fi
+NOT_SCANNED="Not scanned: $SKIPPED, files over 1 MB and the excluded folders${EXCLUDED:+: $EXCLUDED}. Findings can be switched off in the code with nosemgrep."
 
 {
   printf '## Semgrep Results\n\n%s.\n\n' "$HEADLINE"
   [[ "$UNPARSED" -eq 0 ]] || printf 'At least %s file(s) could not be parsed.\n\n' "$UNPARSED"
   printf '%s\n' "$NOT_SCANNED"
+  if [[ "$PARTLY" -gt 0 ]]; then
+    printf '\nNot or only partly scanned:\n\n'
+    jq -r '.[] | "- `\(.)`"' "$GAVE_UP"
+  fi
   if [[ "$COUNT" -gt 0 ]]; then
     printf '\n| Severity | Findings |\n|---|---|\n'
     jq -r 'group_by(.extra.severity)[] | "| \(.[0].extra.severity) | \(length) |"' "$FILTERED"
@@ -132,9 +161,10 @@ echo "findings_count=$COUNT" >> "$OUTPUT"
 echo "$HEADLINE"
 [[ "$UNPARSED" -eq 0 ]] || echo "At least $UNPARSED file(s) could not be parsed."
 echo "$NOT_SCANNED"
+jq -r '.[] | "  not or only partly scanned: \(.)"' "$GAVE_UP"
 jq -r "$RANK"'
   sort_by([-(.extra.severity // "" | rank), .path, .start.line])[:200][]
   | "  \(.extra.severity)  \(.check_id)  \(.path):\(.start.line)"' "$FILTERED"
-rm -f "$FILTERED"
+rm -f "$FILTERED" "$GAVE_UP"
 
 eval_exit

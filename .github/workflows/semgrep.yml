@@ -82,7 +82,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          fetch-depth: 0  # Full history for diff mode
+          fetch-depth: 0  # Full history; the scan reads only the checked-out files
 
       - name: Install Semgrep
         shell: bash
@@ -90,7 +90,10 @@ jobs:
           python3 --version  # 1.188.0 needs 3.10 or newer
           python3 -m pip install --quiet --user 'semgrep==1.188.0'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/semgrep" --version
+          # GITHUB_PATH only counts from the next step, and semgrep starts
+          # pysemgrep by name.
+          export PATH="$HOME/.local/bin:$PATH"
+          semgrep --version
 
       # An empty ref in the checkout below would silently take main.
       - name: Check own version
@@ -118,12 +121,9 @@ jobs:
           token: ${{ secrets.PLATFORM_TOKEN || github.token }}
           persist-credentials: false
 
-      - name: Trust workspace paths inside Semgrep container
-        # The Semgrep container runs as a different user than the host-mounted
-        # workspace owner, so git refuses to operate on the checkout paths
-        # unless they're explicitly whitelisted. actions/checkout adds this for
-        # the second (.platform) checkout but not reliably for the primary
-        # workspace inside a container context.
+      - name: Trust workspace paths
+        # Semgrep asks git which files to scan, and git refuses a checkout owned
+        # by another user unless it is listed here.
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
