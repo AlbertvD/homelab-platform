@@ -79,12 +79,24 @@ jobs:
             echo "mode=Full history" >> $GITHUB_OUTPUT
           fi
 
+      # gitleaks-action downloads the CLI to the fixed path /tmp/gitleaks.tmp and
+      # never deletes it. On a persistent self-hosted runner the next run then fails
+      # with "Destination file path /tmp/gitleaks.tmp already exists", 0 findings,
+      # and this workflow fails closed (family-hub main, 2026-12-14).
+      - name: Remove stale gitleaks download
+        run: rm -f /tmp/gitleaks.tmp
+
       - name: Run Gitleaks
         id: scan
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+          # The action's own artifact upload crashes on self-hosted runners whose
+          # workspace is not under $HOME ("rootDirectory: /root is not a parent
+          # directory of .../results.sarif"), failing the job after "no leaks found".
+          # "Upload scan report" below uploads results.sarif instead.
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
         continue-on-error: true
 
       # gitleaks-action v2.3.9 runs the CLI with --report-format sarif
