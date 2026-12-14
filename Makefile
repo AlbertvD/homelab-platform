@@ -11,5 +11,6 @@ eval-compose: ## Validate docker-compose files
 eval-destructive: ## Check for destructive operations in diffs
 	@bash evals/destructive-op-check.sh
 
-test-platform: ## Run self-tests for eval scripts against fixtures
+test-platform: ## Run self-tests for eval scripts and workflows
 	@bash tests/platform/test-evals.sh
+	@python3 tests/platform/check-workflow-versions.py
