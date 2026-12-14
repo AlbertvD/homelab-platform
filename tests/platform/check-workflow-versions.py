@@ -8,9 +8,15 @@ Fails when a file in .github/workflows/:
   c. calls a workflow of this repo by its full name, which points at another
      version than its own;
   d. uses job.workflow_sha for a checkout without a step that checks the value
-     first. That step is run here with a good and with bad values. A job or
-     step that also runs after failures must not get past a failed check: a job
-     using resolve-platform needs RESOLVE_SUCCEEDED as a condition of its own.
+     first. That step is run here: it must accept a good value and reject a bad
+     sha or repository. If other jobs take the ref from resolve-platform, its
+     output must be what that step wrote, each of those jobs must need it
+     directly, and neither the job nor the step may continue-on-error. A job
+     that sets its own status condition must use ACCEPTED_CONDITION.
+
+Not covered: other ways to fetch main, such as git clone or curl in a script, a
+step that uses an action from this repo, or a checkout that names the repo or
+actions/checkout in another way. A pass is not proof that nothing reads main.
 
 Usage: check-workflow-versions.py [repository root]
 """
@@ -32,7 +38,9 @@ OWN_SHA = "${{job.workflow_sha}}"
 OWN_REPO = "${{job.workflow_repository}}"
 RESOLVED = "${{needs.resolve-platform.outputs.platform_sha}}"
 
-RESOLVE_SUCCEEDED = "needs.resolve-platform.result=='success'"
+ACCEPTED_CONDITION = "failure()&&needs.resolve-platform.result=='success'"
+STATUS_FUNCTION = re.compile(r"(success|always|failure|cancelled)\(", re.IGNORECASE)
+GOOD_SHA = "0123456789abcdef0123456789abcdef01234567"
 
 # (file, rule): reason. Printed on every run.
 EXCEPTIONS = {
@@ -46,7 +54,7 @@ def squash(value):
 
 
 def run_check(step, sha, repository=REPO):
-    """Run a value check step as GitHub's default bash would. True if it passes."""
+    """Run a value check step as GitHub's bash would. Return (passed, outputs)."""
     env = {"PATH": os.environ["PATH"]}
     for name, value in (step.get("env") or {}).items():
         env[name] = {OWN_SHA: sha, OWN_REPO: repository}.get(squash(value), "")
@@ -56,7 +64,7 @@ def run_check(step, sha, repository=REPO):
             ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
             env=env, capture_output=True, timeout=30,
         )
-    return result.returncode == 0
+        return result.returncode == 0, Path(output.name).read_text()
 
 
 def is_value_check(step):
@@ -64,20 +72,50 @@ def is_value_check(step):
         return False
     if OWN_SHA not in map(squash, (step.get("env") or {}).values()):
         return False
-    good = "0123456789abcdef0123456789abcdef01234567"
-    bad = ["", "main", good[:7], good.upper(), good + "0"]
-    return run_check(step, good) and not any(run_check(step, sha) for sha in bad)
+    bad = [(sha, REPO) for sha in
+           ("", "main", GOOD_SHA[:7], GOOD_SHA.upper(), GOOD_SHA + "0")]
+    bad += [(GOOD_SHA, repository) for repository in ("", "someone/homelab-platform")]
+    return run_check(step, GOOD_SHA)[0] and not any(run_check(step, *case)[0] for case in bad)
 
 
-def runs_after_failures(node):
-    """True if the job or step condition overrides the default success()."""
-    return bool(re.search(r"(always|failure|cancelled)\(\)", squash(node.get("if"))))
+def resolver_problem(resolver):
+    """Why the output of resolve-platform cannot be trusted as a ref, or None."""
+    if resolver.get("continue-on-error"):
+        return "resolve-platform has continue-on-error"
+    output = squash((resolver.get("outputs") or {}).get("platform_sha"))
+    source = re.fullmatch(r"\$\{\{steps\.([\w-]+)\.outputs\.([\w-]+)\}\}", output)
+    if not source:
+        return f"the output platform_sha is '{output}', not the output of a step"
+    step_id, key = source.groups()
+    step = next((s for s in resolver.get("steps") or [] if s.get("id") == step_id), {})
+    if not is_value_check(step):
+        return (f"step '{step_id}', which gives the output, does not pass the value check "
+                "(only the step's own env is seen; no if or continue-on-error)")
+    written = [line for line in run_check(step, GOOD_SHA)[1].splitlines()
+               if line.startswith((f"{key}=", f"{key}<<"))]
+    if not written or written[-1] != f"{key}={GOOD_SHA}":
+        return f"step '{step_id}' does not write the checked value to '{key}'"
+    return None
 
 
-def requires_resolved(job):
-    """True if the job cannot run unless resolve-platform succeeded."""
-    condition = re.sub(r"^\$\{\{|\}\}$", "", squash(job.get("if")))
-    return "||" not in condition and RESOLVE_SUCCEEDED in condition.split("&&")
+def has_status_condition(node):
+    """True if the job or step condition replaces the default success()."""
+    return bool(STATUS_FUNCTION.search(squash(node.get("if"))))
+
+
+def without_grouping(condition):
+    """The condition without ${{ }} and without parentheses that only group."""
+    text = re.sub(r"^\$\{\{|\}\}$", "", squash(condition))
+    kept, calls = [], []
+    for char in text:
+        if char == "(":
+            calls.append(bool(kept) and kept[-1].isalpha())
+            if not calls[-1]:
+                continue
+        elif char == ")" and calls and not calls.pop():
+            continue
+        kept.append(char)
+    return "".join(kept)
 
 
 def is_platform_checkout(step):
@@ -91,7 +129,7 @@ def check_file(path):
     """Yield (rule, message) for every breach in one workflow file."""
     jobs = (yaml.safe_load(path.read_text()) or {}).get("jobs") or {}
     resolver = jobs.get("resolve-platform") or {}
-    resolver_checked = any(is_value_check(s) for s in resolver.get("steps") or [])
+    problem = resolver_problem(resolver)
 
     for job_name, job in jobs.items():
         uses = str(job.get("uses", ""))
@@ -113,14 +151,21 @@ def check_file(path):
             ref = squash((step.get("with") or {}).get("ref"))
             if ref not in (OWN_SHA, RESOLVED):
                 yield "b", f"job {job_name} checks out {REPO} at {ref or '(no ref, so main)'}"
-            elif ref == OWN_SHA and not checked:
-                yield "d", f"job {job_name} checks out job.workflow_sha without checking it first"
-            elif ref == RESOLVED and not resolver_checked:
-                yield "d", f"job {job_name} uses resolve-platform, which does not check the value"
-            elif ref == RESOLVED and runs_after_failures(job) and not requires_resolved(job):
-                yield "d", f"job {job_name} runs after failures without requiring {RESOLVE_SUCCEEDED}"
-            elif ref == OWN_SHA and runs_after_failures(step):
-                yield "d", f"job {job_name} checks out even when the value check failed"
+            elif ref == OWN_SHA:
+                if not checked:
+                    yield "d", (f"job {job_name}: no earlier step passes the value check "
+                                "(only a step's own env is seen; sha and repository must both be checked)")
+                elif has_status_condition(step):
+                    yield "d", f"job {job_name} can check out even when the value check failed"
+            else:
+                needs = job.get("needs") or []
+                if "resolve-platform" not in ([needs] if isinstance(needs, str) else needs):
+                    yield "d", f"job {job_name} uses the resolved value without needing resolve-platform"
+                if problem:
+                    yield "d", f"job {job_name} uses the resolved value, but {problem}"
+                if has_status_condition(job) and without_grouping(job["if"]) != ACCEPTED_CONDITION:
+                    yield "d", (f"job {job_name} has its own status condition; the only accepted one is "
+                                "failure() && needs.resolve-platform.result == 'success'")
 
 
 def main():
@@ -141,7 +186,9 @@ def main():
 
     if failures:
         sys.exit(f"\nWorkflow version check FAILED: {failures} finding(s).")
-    print(f"PASS: {len(files)} workflows take this repo's files from their own commit.")
+    print(f"PASS: {len(files)} workflows: no ls-remote, no call by full name, and each checkout "
+          "of this repo by actions/checkout uses a checked own commit, apart from the listed "
+          "exceptions. Other ways to fetch main are not covered.")
 
 
 if __name__ == "__main__":
