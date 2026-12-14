@@ -96,11 +96,29 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/semgrep" --version
 
+      # Not part of the checkout step, which may fail without failing the job.
+      # An empty ref there would silently take main.
+      - name: Check own version
+        shell: bash
+        env:
+          OWN_REPOSITORY: ${{ job.workflow_repository }}
+          OWN_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [[ "$OWN_REPOSITORY" != "AlbertvD/homelab-platform" ]]; then
+            echo "::error::job.workflow_repository is '$OWN_REPOSITORY', expected AlbertvD/homelab-platform"
+            exit 1
+          fi
+          if [[ ! "$OWN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::job.workflow_sha is not a 40-character commit id: '$OWN_SHA' (the runner may be too old)"
+            exit 1
+          fi
+
       - name: Checkout homelab-platform for bundled rules
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         continue-on-error: true
         with:
           repository: AlbertvD/homelab-platform
+          ref: ${{ job.workflow_sha }}
           path: .platform
           token: ${{ secrets.PLATFORM_TOKEN }}
           persist-credentials: false

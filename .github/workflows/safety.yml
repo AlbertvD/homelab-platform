@@ -29,23 +29,24 @@ jobs:
     outputs:
       platform_sha: ${{ steps.sha.outputs.sha }}
     steps:
-      - name: Get platform HEAD SHA
+      # job.workflow_sha is the commit this file was loaded from, so callers get
+      # the scripts that belong to the version they call. Never use an empty
+      # value: checkout would silently take main.
+      - name: Get own commit
         id: sha
         env:
-          PLATFORM_TOKEN: ${{ secrets.PLATFORM_TOKEN }}
+          OWN_REPOSITORY: ${{ job.workflow_repository }}
+          OWN_SHA: ${{ job.workflow_sha }}
         run: |
-          set -euo pipefail
-          # Token goes via git config env vars (not argv, not the URL).
-          AUTH=$(printf 'x-access-token:%s' "$PLATFORM_TOKEN" | base64 | tr -d '\n')
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader
-          export GIT_CONFIG_VALUE_0="Authorization: basic $AUTH"
-          SHA=$(git ls-remote https://github.com/AlbertvD/homelab-platform.git HEAD | cut -f1)
-          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Failed to resolve homelab-platform HEAD SHA"
+          if [[ "$OWN_REPOSITORY" != "AlbertvD/homelab-platform" ]]; then
+            echo "::error::job.workflow_repository is '$OWN_REPOSITORY', expected AlbertvD/homelab-platform"
             exit 1
           fi
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          if [[ ! "$OWN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::job.workflow_sha is not a 40-character commit id: '$OWN_SHA' (the runner may be too old)"
+            exit 1
+          fi
+          echo "sha=$OWN_SHA" >> "$GITHUB_OUTPUT"
 
   destructive-check:
     name: Destructive Op Check
@@ -90,16 +91,14 @@ jobs:
 
   gitleaks:
     name: Secret Detection
-    # Pinned to a SHA (never a movable tag); bump when gitleaks.yml changes.
-    # 7197046: the scan can fail again (learning-indonesian#874); v1's could not.
-    uses: AlbertvD/homelab-platform/.github/workflows/gitleaks.yml@71970466577d460d17daf567f8e03166ff529c6e # v2
+    # $/ is this repo at this file's own commit, so there is no pin to bump.
+    uses: $/.github/workflows/gitleaks.yml
     with:
       runner: ${{ inputs.runner }}
 
   semgrep:
     name: SAST
-    # Pinned to a SHA (not the movable v1 tag); bump when semgrep.yml changes.
-    uses: AlbertvD/homelab-platform/.github/workflows/semgrep.yml@cf5f7735eb3512ed2dec00eb45c33fca91131542 # v1
+    uses: $/.github/workflows/semgrep.yml
     with:
       runner: ${{ inputs.runner }}
     secrets:
@@ -131,7 +130,8 @@ jobs:
 
   capture-failure:
     name: Capture Failure to OpenBrain
-    if: failure()
+    # Not when resolve-platform failed: the ref would be empty, which means main.
+    if: failure() && needs.resolve-platform.result == 'success'
     needs: [resolve-platform, destructive-check, compose-validate, gitleaks, semgrep, lesson-check]
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
