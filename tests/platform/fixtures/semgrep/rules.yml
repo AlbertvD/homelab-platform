@@ -1,0 +1,37 @@
+# Local rules for the semgrep tests: one call per severity.
+rules:
+  - id: sample-info
+    languages: [python]
+    severity: INFO
+    message: sample
+    pattern: sample_info(...)
+  - id: sample-low
+    languages: [python]
+    severity: LOW
+    message: sample
+    pattern: sample_low(...)
+  - id: sample-warning
+    languages: [python]
+    severity: WARNING
+    message: sample
+    pattern: sample_warning(...)
+  - id: sample-medium
+    languages: [python]
+    severity: MEDIUM
+    message: sample
+    pattern: sample_medium(...)
+  - id: sample-error
+    languages: [python]
+    severity: ERROR
+    message: sample
+    pattern: sample_error(...)
+  - id: sample-high
+    languages: [python]
+    severity: HIGH
+    message: sample
+    pattern: sample_high(...)
+  - id: sample-critical
+    languages: [python]
+    severity: CRITICAL
+    message: sample
+    pattern: sample_critical(...)

@@ -14,3 +14,4 @@ eval-destructive: ## Check for destructive operations in diffs
 test-platform: ## Run self-tests for eval scripts and workflows
 	@bash tests/platform/test-evals.sh
 	@python3 tests/platform/check-workflow-versions.py
+	@bash tests/platform/test-semgrep-scan.sh

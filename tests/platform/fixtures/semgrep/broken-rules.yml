@@ -1,0 +1,6 @@
+rules:
+  - id: broken
+    languages: [python]
+    severity: ERROR
+    message: sample
+    pattern: "def ("

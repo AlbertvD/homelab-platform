@@ -18,7 +18,7 @@ on:
         type: string
         default: 'p/default'
       severity:
-        description: 'Minimum severity to report (INFO, WARNING, ERROR)'
+        description: 'Minimum severity to report (INFO, WARNING, ERROR, CRITICAL)'
         required: false
         type: string
         default: 'WARNING'
@@ -33,7 +33,7 @@ on:
         type: string
         default: 'node_modules,vendor,dist,build,.git'
       scan_changed_only:
-        description: 'Only scan changed files on PRs (faster)'
+        description: 'Accepted and ignored: the whole repo is always scanned'
         required: false
         type: boolean
         default: true
@@ -49,7 +49,7 @@ on:
         default: 'ubuntu-latest'
     secrets:
       PLATFORM_TOKEN:
-        description: 'Token to access homelab-platform private repo'
+        description: 'Token to check out homelab-platform; the workflow token is used without it'
         required: false
       semgrep_app_token:
         description: 'Optional Semgrep App token for cloud features'
@@ -67,10 +67,6 @@ jobs:
 
     permissions:
       contents: read
-      # security-events: write is required by github/codeql-action/upload-sarif
-      # so Semgrep findings surface in the repo's Security tab. Without this,
-      # the upload step silently fails with "Input required and not supplied: token".
-      security-events: write
 
     outputs:
       findings_count: ${{ steps.scan.outputs.findings_count }}
@@ -91,13 +87,12 @@ jobs:
       - name: Install Semgrep
         shell: bash
         run: |
-          # Pinned to match the previous container: image: semgrep/semgrep:1.67.0
-          python3 -m pip install --quiet --user 'semgrep==1.67.0'
+          python3 --version  # 1.188.0 needs 3.10 or newer
+          python3 -m pip install --quiet --user 'semgrep==1.188.0'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/semgrep" --version
 
-      # Not part of the checkout step, which may fail without failing the job.
-      # An empty ref there would silently take main.
+      # An empty ref in the checkout below would silently take main.
       - name: Check own version
         shell: bash
         env:
@@ -113,49 +108,15 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout homelab-platform for bundled rules
+      - name: Checkout homelab-platform for the scan script
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        continue-on-error: true
         with:
           repository: AlbertvD/homelab-platform
           ref: ${{ job.workflow_sha }}
           path: .platform
-          token: ${{ secrets.PLATFORM_TOKEN }}
+          # The repo is public, so a start by hand works without secrets.
+          token: ${{ secrets.PLATFORM_TOKEN || github.token }}
           persist-credentials: false
-
-      - name: Build config string
-        id: config
-        shell: bash
-        env:
-          INPUT_CONFIG: ${{ inputs.config }}
-          EXTRA_RULESETS: ${{ inputs.extra_rulesets }}
-          EXCLUDE_PATHS: ${{ inputs.exclude_paths }}
-          PLATFORM_TOKEN: ${{ secrets.PLATFORM_TOKEN }}
-        run: |
-          CONFIG="$INPUT_CONFIG"
-
-          # Add bundled homelab rules if platform was checked out
-          if [[ -d ".platform/.semgrep" && -n "$PLATFORM_TOKEN" ]]; then
-            CONFIG="$CONFIG --config .platform/.semgrep/homelab-rules.yml"
-          fi
-
-          # Add extra rulesets if specified
-          if [[ -n "$EXTRA_RULESETS" ]]; then
-            IFS=',' read -ra EXTRA <<< "$EXTRA_RULESETS"
-            for ruleset in "${EXTRA[@]}"; do
-              CONFIG="$CONFIG --config $ruleset"
-            done
-          fi
-
-          echo "config=$CONFIG" >> $GITHUB_OUTPUT
-
-          # Build exclude string
-          EXCLUDE=""
-          IFS=',' read -ra PATHS <<< "$EXCLUDE_PATHS"
-          for path in "${PATHS[@]}"; do
-            EXCLUDE="$EXCLUDE --exclude $path"
-          done
-          echo "exclude=$EXCLUDE" >> $GITHUB_OUTPUT
 
       - name: Trust workspace paths inside Semgrep container
         # The Semgrep container runs as a different user than the host-mounted
@@ -168,175 +129,25 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config --global --add safe.directory "$GITHUB_WORKSPACE/.platform"
 
-      - name: Determine scan scope
-        id: scope
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          SCAN_CHANGED_ONLY: ${{ inputs.scan_changed_only }}
-          BASE_REF: ${{ github.base_ref }}
-          SHA: ${{ github.sha }}
-        run: |
-          if [[ "$EVENT_NAME" == "pull_request" && "$SCAN_CHANGED_ONLY" == "true" ]]; then
-            # Get changed files for PR
-            MERGE_BASE=$(git merge-base "origin/$BASE_REF" "$SHA")
-            git diff --name-only "$MERGE_BASE" "$SHA" > changed_files.txt
-
-            # Filter to supported file types
-            grep -E '\.(py|js|ts|jsx|tsx|go|java|c|cpp|rb|php|scala|kotlin|swift|rust)$' changed_files.txt > scan_files.txt 2>/dev/null || touch scan_files.txt
-
-            if [[ -s scan_files.txt ]]; then
-              echo "mode=changed" >> $GITHUB_OUTPUT
-              echo "target=--include \$(cat scan_files.txt | tr '\n' ' ')" >> $GITHUB_OUTPUT
-              echo "Scanning $(wc -l < scan_files.txt) changed files"
-            else
-              echo "mode=skip" >> $GITHUB_OUTPUT
-              echo "No scannable files changed in this PR"
-            fi
-          else
-            echo "mode=full" >> $GITHUB_OUTPUT
-            echo "target=." >> $GITHUB_OUTPUT
-            echo "Full repository scan"
-          fi
-
+      # Inputs are empty when the workflow is started by hand.
       - name: Run Semgrep
         id: scan
-        if: steps.scope.outputs.mode != 'skip'
         shell: bash
         env:
           SEMGREP_APP_TOKEN: ${{ secrets.semgrep_app_token }}
-          INPUT_CONFIG: ${{ inputs.config }}
-          INPUT_SEVERITY: ${{ inputs.severity }}
-          EXTRA_RULESETS: ${{ inputs.extra_rulesets }}
-          EXCLUDE_OPTS: ${{ steps.config.outputs.exclude }}
-          SCAN_MODE: ${{ steps.scope.outputs.mode }}
-        run: |
-          mkdir -p results
-
-          echo "=== Semgrep Configuration ==="
-          echo "Config: $INPUT_CONFIG"
-          echo "Severity: $INPUT_SEVERITY"
-          echo "Mode: $SCAN_MODE"
-          echo ""
-
-          # Validate inputs contain only safe characters
-          for var in "$INPUT_CONFIG" "$INPUT_SEVERITY"; do
-            if [[ "$var" =~ [^a-zA-Z0-9_./:,\ -] ]]; then
-              echo "::error::Input contains unsafe characters: $var"
-              exit 1
-            fi
-          done
-
-          # Build command args as array (no eval)
-          ARGS=(semgrep scan
-            --config "$INPUT_CONFIG"
-            --severity "$INPUT_SEVERITY"
-            --json --json-output results/semgrep.json
-            --sarif --sarif-output results/semgrep.sarif
-            --text --text-output results/semgrep.txt
-            --metrics=off
-          )
-
-          # Add exclude options (already validated by prior step)
-          if [[ -n "$EXCLUDE_OPTS" ]]; then
-            read -ra EXCL <<< "$EXCLUDE_OPTS"
-            ARGS+=("${EXCL[@]}")
-          fi
-
-          # Add extra rulesets with validation
-          if [[ -n "$EXTRA_RULESETS" ]]; then
-            IFS=',' read -ra EXTRA <<< "$EXTRA_RULESETS"
-            for ruleset in "${EXTRA[@]}"; do
-              if [[ "$ruleset" =~ ^[a-zA-Z0-9/_.-]+$ ]]; then
-                ARGS+=(--config "$ruleset")
-              else
-                echo "::warning::Skipping invalid ruleset: $ruleset"
-              fi
-            done
-          fi
-
-          echo "=== Starting Scan ==="
-          set +e
-          "${ARGS[@]}" .
-          SCAN_EXIT=$?
-          set -e
-
-          # Count findings
-          if [[ -f results/semgrep.json ]]; then
-            FINDINGS=$(jq '.results | length' results/semgrep.json 2>/dev/null || echo "0")
-          else
-            FINDINGS=0
-          fi
-
-          echo "findings_count=$FINDINGS" >> $GITHUB_OUTPUT
-          echo ""
-          echo "=== Scan Complete ==="
-          echo "Findings: $FINDINGS"
-
-          # Show summary
-          if [[ "$FINDINGS" -gt 0 && -f results/semgrep.json ]]; then
-            echo ""
-            echo "=== Findings by Rule ==="
-            jq -r '.results | group_by(.check_id) | .[] | "\(length) x \(.[0].check_id)"' results/semgrep.json 2>/dev/null | sort -rn || true
-          fi
-
-      - name: Generate summary
-        if: always() && steps.scope.outputs.mode != 'skip'
-        shell: bash
-        run: |
-          if [[ -f results/semgrep.json ]]; then
-            echo "## Semgrep Results" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-
-            FINDINGS=$(jq '.results | length' results/semgrep.json)
-
-            if [[ "$FINDINGS" -eq 0 ]]; then
-              echo ":white_check_mark: No security issues found" >> $GITHUB_STEP_SUMMARY
-            else
-              echo ":warning: Found **$FINDINGS** issue(s)" >> $GITHUB_STEP_SUMMARY
-              echo "" >> $GITHUB_STEP_SUMMARY
-
-              # Summary table by severity
-              echo "| Severity | Count |" >> $GITHUB_STEP_SUMMARY
-              echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-              for sev in ERROR WARNING INFO; do
-                COUNT=$(jq --arg s "$sev" '[.results[] | select(.extra.severity == $s)] | length' results/semgrep.json)
-                echo "| $sev | $COUNT |" >> $GITHUB_STEP_SUMMARY
-              done
-
-              echo "" >> $GITHUB_STEP_SUMMARY
-              echo "<details>" >> $GITHUB_STEP_SUMMARY
-              echo "<summary>View findings</summary>" >> $GITHUB_STEP_SUMMARY
-              echo "" >> $GITHUB_STEP_SUMMARY
-
-              jq -r '.results[:20][] | "- **\(.extra.severity)**: \(.check_id) in `\(.path):\(.start.line)`"' results/semgrep.json >> $GITHUB_STEP_SUMMARY 2>/dev/null || true
-
-              TOTAL=$(jq '.results | length' results/semgrep.json)
-              if [[ "$TOTAL" -gt 20 ]]; then
-                echo "" >> $GITHUB_STEP_SUMMARY
-                echo "... and $((TOTAL - 20)) more findings" >> $GITHUB_STEP_SUMMARY
-              fi
-
-              echo "" >> $GITHUB_STEP_SUMMARY
-              echo "</details>" >> $GITHUB_STEP_SUMMARY
-            fi
-          fi
+          SEMGREP_CONFIG: ${{ inputs.config || 'p/default' }}
+          SEMGREP_SEVERITY: ${{ inputs.severity || 'WARNING' }}
+          SEMGREP_EXCLUDE: ${{ inputs.exclude_paths }}
+          SEMGREP_EXTRA_RULESETS: ${{ inputs.extra_rulesets }}
+        run: bash .platform/evals/semgrep-scan.sh .
 
       - name: Upload results
-        if: always() && steps.scope.outputs.mode != 'skip'
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: semgrep-results
           path: results/
           retention-days: 30
-
-      - name: Upload SARIF to GitHub Security
-        if: always() && hashFiles('results/semgrep.sarif') != ''
-        uses: github/codeql-action/upload-sarif@e46ed2cbd01164d986452f91f178727624ae40d7 # v4
-        with:
-          sarif_file: results/semgrep.sarif
-          category: semgrep-sast
-        continue-on-error: true
 
       - name: Fail on findings
         if: inputs.fail_on_findings && steps.scan.outputs.findings_count > 0
