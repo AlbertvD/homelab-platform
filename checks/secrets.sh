@@ -38,19 +38,34 @@ if [ -f "$IGN" ]; then
   [ "$BAD" -eq 0 ] || { check_fix "add a '# reason' line directly above each fingerprint in .gitleaksignore"; exit 1; }
 fi
 
-# gitleaks default (no --log-opts) scans git log with all refs per its help; set HEAD explicitly.
+# Scan a fresh bare copy of HEAD's history, not the checkout: git applies .gitattributes (binary, -diff,
+# textconv) of a work tree to 'git log -p', which would hide content from gitleaks (review F1). A bare
+# repo ignores committed attributes. HOME is a temp dir so no user-level attributes apply either.
+# -m shows the diff of merge commits (F2). gitleaks runs with the repo root as working directory, so the
+# only ignore file it can read is the root .gitleaksignore whose reasons were checked above (F7).
 # Exit code 7 is used for leaks so that any other non-zero (crash, bad path) is 'could not check'.
-OUT=$(mktemp "$WORK/gl.XXXXXX"); trap 'rm -rf "$TOOLDIR" "$OUT"' EXIT
+OUT=$(mktemp "$WORK/gl.XXXXXX"); trap 'rm -rf "$TOOLDIR" "$OUT" "$OUT.log"' EXIT
+HEADSHA=$(git_ rev-parse HEAD) || check_stop "cannot resolve HEAD"
+MIRROR="$TOOLDIR/mirror.git"; mkdir -p "$TOOLDIR/home"
+clean_env git init -q --bare "$MIRROR" || check_stop "cannot create scan copy"
+clean_env git -C "$MIRROR" fetch -q --no-tags "$REPO" "+${HEADSHA}:refs/scan/head" || check_stop "cannot copy history for scanning"
+clean_env git -C "$MIRROR" update-ref --no-deref HEAD "$HEADSHA" || check_stop "cannot set scan HEAD"
 START=$(date +%s); rc=0
-clean_env "$GL" git "$REPO" --config "$CHECKS_DIR/gitleaks-default.toml" --ignore-gitleaks-allow \
-  --log-opts HEAD --exit-code 7 --no-banner --redact --report-format json --report-path "$OUT" >"$OUT.log" 2>&1 || rc=$?
+( cd "$REPO" && clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 "$GL" git "$MIRROR" \
+    --config "$CHECKS_DIR/gitleaks-default.toml" --ignore-gitleaks-allow \
+    --log-opts "-m HEAD" --exit-code 7 --no-banner --redact --report-format json --report-path "$OUT" >"$OUT.log" 2>&1 ) || rc=$?
 SECS=$(( $(date +%s) - START ))
+SCANNED=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT.log" | sed -n 's/.* \([0-9][0-9]*\) commits scanned.*/\1/p' | tail -1)
+# gitleaks counts only commits whose diff adds lines; count the same way from the attribute-free copy.
+EXPECTED=$(clean_env env HOME="$TOOLDIR/home" git -C "$MIRROR" log -m -p --no-color --no-ext-diff --no-textconv --format='@@@%H' HEAD 2>/dev/null |
+  awk '/^@@@/ {c=$0; next} /^\+/ && !/^\+\+\+ (a\/|b\/|\/dev\/null)/ {if (!(c in s)) {s[c]=1; n++}} END {print n+0}')
+case "$rc" in 0|7) [ "$SCANNED" = "$EXPECTED" ] || check_stop "gitleaks scanned ${SCANNED:-?} commits but $EXPECTED commits of the $COMMITS add content (a check that scanned less than it should)";; esac
 case "$rc" in
-  0) check_pass "no secrets in $COMMITS commits ($LISTED old cases listed, ${SECS}s)"; rm -f "$OUT.log"; exit 0 ;;
-  7) check_fail "secrets found in history (commit count $COMMITS):"
+  0) check_pass "no secrets: gitleaks scanned $SCANNED commits of $COMMITS ($LISTED old cases listed, ${SECS}s)"; exit 0 ;;
+  7) check_fail "secrets found in history ($SCANNED commits scanned):"
      python3 -I -c 'import json,sys
 for f in json.load(open(sys.argv[1]))[:20]: print("  %s:%s rule=%s fingerprint=%s" % (f["File"],f["StartLine"],f["RuleID"],f["Fingerprint"]))' "$OUT" >&2 || true
      check_fix "rotate the secret; for a reviewed false positive add its fingerprint to .gitleaksignore with a '# reason' line above"
-     rm -f "$OUT.log"; exit 1 ;;
+     exit 1 ;;
   *) tail -5 "$OUT.log" >&2; check_stop "gitleaks failed to run (exit $rc)" ;;
 esac
