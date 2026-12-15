@@ -1,0 +1,4 @@
+# The only gitleaks config the gate uses: gitleaks' own default rules.
+# A .gitleaks.toml in the checked repo is never read.
+[extend]
+useDefault = true
