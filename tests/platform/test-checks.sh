@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# Self-tests for checks/ (C1 secrets, C2 destructive, C5 build, validator, fetch-tool).
+# Real scripts on fixture repos built in a temp dir. Needs network (pinned tool downloads).
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+CHECKS="${CHECKS_UNDER_TEST:-$ROOT/checks}"
+
+# R11: strip git variables and anything secret-looking from the test environment
+for v in $(env | cut -d= -f1 | grep -E '^GIT_|TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL' || true); do unset "$v"; done
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+export CHECKS_TOOLS_DIR="$T/tools"   # one download per test run
+PASS=0; FAILN=0
+
+ok()   { PASS=$((PASS+1)); echo "  ok   $1"; }
+bad()  { FAILN=$((FAILN+1)); echo "  FAIL $1"; }
+# expect <name> <rc> <script> <repo> [grep-pattern-in-output]
+expect() {
+  local name="$1" want="$2" script="$3" repo="$4" pat="${5:-}" out rc
+  out=$(bash "$CHECKS/$script" "$repo" 2>&1); rc=$?
+  if [ "$rc" -ne "$want" ]; then bad "$name (want exit $want, got $rc)"; printf '%s\n' "$out" | tail -8 | sed 's/^/       /'
+  elif [ -n "$pat" ] && ! printf '%s' "$out" | grep -qiE -- "$pat"; then bad "$name (exit ok, output lacks /$pat/)"; printf '%s\n' "$out" | tail -5 | sed 's/^/       /'
+  else ok "$name"; fi
+}
+git_() { git -C "$1" "${@:2}"; }
+mkrepo() {  # mkrepo <name> -> $T/<name>, one commit
+  local d="$T/$1"; rm -rf "$d"; mkdir -p "$d"
+  git -C "$d" init -q -b main; git -C "$d" config user.email t@example.invalid; git -C "$d" config user.name t
+  echo "$d"
+}
+commit() { git -C "$1" add -A && git -C "$1" commit -q -m "${2:-c}"; }
+cfg() {  # cfg <repo> <json>
+  printf '%s\n' "$2" > "$1/platform.config.json"
+}
+CFG_ALL='{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"no build here"}}}'
+
+echo "== validator"
+V() { python3 -I "$CHECKS/validate-config.py" "$@"; }
+d=$(mkrepo v); cfg "$d" "$CFG_ALL"
+V "$d" >/dev/null 2>&1 && ok "valid → 0" || bad "valid → 0"
+V "$d" | grep -q 'run.build=false' && V "$d" | grep -q 'run.secrets=true' && ok "run= lines" || bad "run= lines"
+chk() { cfg "$d" "$2"; V "$d" >/dev/null 2>&1; [ $? -eq 2 ] && ok "$1 → 2" || bad "$1 → 2"; }
+rm "$d/platform.config.json"; V "$d" >/dev/null 2>&1; [ $? -eq 2 ] && ok "missing → 2" || bad "missing → 2"
+chk "bad JSON" '{not json'
+chk "unknown check" '{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"},"nope":{"mode":"enforce"}}}'
+chk "off without reason" '{"version":1,"checks":{"secrets":{"mode":"off"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}'
+chk "baseline mode" '{"version":1,"checks":{"secrets":{"mode":"baseline"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}'
+chk "unknown key" '{"version":1,"checks":{"secrets":{"mode":"enforce","comment":"hi"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}'
+chk "exclude without reason" '{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce","exclude":[{"glob":"a/**"}]},"build":{"mode":"off","reason":"x"}}}'
+chk "missing check" '{"version":1,"checks":{"secrets":{"mode":"enforce"}}}'
+chk "enforce build, no commands" '{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"enforce"}}}'
+
+echo "== fetch-tool"
+printf 'gitleaks\t8.30.1\t%s\thttps://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz\t%064d\tgitleaks\n' linux-x64 0 > "$T/badtools.tsv"
+printf 'gitleaks\t8.30.1\t%s\thttps://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz\t%064d\tgitleaks\n' darwin-arm64 0 >> "$T/badtools.tsv"
+out=$(CHECKS_TOOLS_FILE="$T/badtools.tsv" bash "$CHECKS/fetch-tool.sh" gitleaks "$T/bad-dest" 2>&1); rc=$?
+[ $rc -eq 2 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && ok "bad checksum → 2" || { bad "bad checksum → 2 (rc=$rc)"; echo "$out"; }
+[ ! -e "$T/bad-dest/gitleaks-8.30.1/gitleaks" ] && ok "bad download leaves no binary" || bad "bad download leaves no binary"
+bash "$CHECKS/fetch-tool.sh" nosuchtool "$T/x" >/dev/null 2>&1; [ $? -eq 2 ] && ok "unknown tool → 2" || bad "unknown tool → 2"
+GL=$(bash "$CHECKS/fetch-tool.sh" gitleaks "$T/tools") && [ -x "$GL" ] && ok "gitleaks fetched and verified" || bad "gitleaks fetch"
+
+echo "== C1 secrets"
+TOKEN="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"
+d=$(mkrepo s1); cfg "$d" "$CFG_ALL"; echo "hello" > "$d/a.txt"; commit "$d"
+expect "clean → 0" 0 secrets.sh "$d" "no secrets in 1 commits"
+echo "token = $TOKEN" > "$d/leak.txt"; commit "$d" leak; git_ "$d" rm -q leak.txt; commit "$d" remove
+expect "planted token in history (removed later) → 1" 1 secrets.sh "$d" "secrets found"
+fp=$(cd "$d" && "$GL" git . --config "$CHECKS/gitleaks-default.toml" --log-opts HEAD --exit-code 0 --no-banner --report-format json --report-path "$T/r.json" >/dev/null 2>&1; python3 -I -c 'import json;print(json.load(open("'"$T"'/r.json"))[0]["Fingerprint"])')
+printf '%s\n' "$fp" > "$d/.gitleaksignore"; commit "$d" ign
+expect "fingerprint in root .gitleaksignore without reason → 1" 1 secrets.sh "$d" "without a reason"
+printf '# test fixture token, generated at runtime\n%s\n' "$fp" > "$d/.gitleaksignore"; commit "$d" ign2
+expect "fingerprint with reason → 0" 0 secrets.sh "$d" "1 old cases listed"
+d=$(mkrepo s2); cfg "$d" "$CFG_ALL"; echo "token = $TOKEN # gitleaks:allow" > "$d/leak.txt"; commit "$d"
+expect "gitleaks:allow on the line → 1" 1 secrets.sh "$d" "secrets found"
+d=$(mkrepo s3); cfg "$d" "$CFG_ALL"; echo "token = $TOKEN" > "$d/leak.txt"
+printf '[allowlist]\npaths = [".*"]\n' > "$d/.gitleaks.toml"; commit "$d"
+expect "caller .gitleaks.toml allowing all → still 1 (and reported)" 1 secrets.sh "$d" "gitleaks.toml is ignored"
+d=$(mkrepo s4); cfg "$d" "$CFG_ALL"; echo hi > "$d/a"; commit "$d"; echo hi2 > "$d/a"; commit "$d"
+git clone -q --depth 1 "file://$d" "$T/s4-shallow"
+expect "shallow clone → 2" 2 secrets.sh "$T/s4-shallow" "shallow"
+d=$(mkrepo s5); cfg "$d" "$CFG_ALL"; git_ "$d" add -A; expect "no commits → 2" 2 secrets.sh "$d"
+d=$(mkrepo s6); cfg "$d" '{"version":1,"checks":{"secrets":{"mode":"off","reason":"not here"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}'; echo hi >"$d/a"; commit "$d"
+expect "off with reason → skipped, 0" 0 secrets.sh "$d" "SKIPPED"
+bash "$CHECKS/secrets.sh" "$T/nonexistent" >/dev/null 2>&1; [ $? -eq 2 ] && ok "bad repo path → 2" || bad "bad repo path → 2"
+d=$(mkrepo s7); rm -f "$d/platform.config.json"; echo hi >"$d/a"; commit "$d"
+expect "no config → 2" 2 secrets.sh "$d" "platform.config.json"
+
+echo "== C2 destructive"
+newd() { d=$(mkrepo "$1"); cfg "$d" "$CFG_ALL"; mkdir -p "$d/supabase/migrations"; }
+newd c0; echo "create table t (id int);" > "$d/supabase/migrations/1.sql"; commit "$d"
+expect "clean → 0" 0 destructive.sh "$d" "PASS"
+sqlcase() {  # sqlcase <name> <rc> <sql> [pattern]
+  newd "c-$1"; printf '%b\n' "$3" > "$d/supabase/migrations/1.sql"; commit "$d"; expect "$1" "$2" destructive.sh "$d" "${4:-}"
+}
+sqlcase "DROP TABLE → 1" 1 'drop table users;' 'drop-table'
+sqlcase "DROP DATABASE → 1" 1 'DROP DATABASE x;' 'drop-database'
+sqlcase "DROP COLUMN → 1" 1 'alter table t drop column c;' 'drop-column'
+sqlcase "DROP SCHEMA → 1" 1 'drop schema s cascade;' 'drop-schema'
+sqlcase "TRUNCATE TABLE → 1" 1 'truncate table t;' 'truncate-table'
+sqlcase "bare TRUNCATE → 1" 1 'select 1;\ntruncate t restart identity;' 'truncate-bare'
+sqlcase "multi-line DELETE FROM with no WHERE → 1" 1 'delete\n  from t\n;' 'delete-without-where'
+sqlcase "DELETE with WHERE spanning lines → 0" 0 'delete from t\n where id = 1;' 'PASS'
+sqlcase "DELETE in a \$\$ body → 1" 1 'create function f() returns void as $$\nbegin\n  delete from t;\nend $$ language plpgsql;' 'delete-without-where'
+sqlcase "DELETE in a \$fn\$ body → 1" 1 'create function f() returns void as $fn$ begin delete from t; end $fn$ language plpgsql;' 'delete-without-where'
+sqlcase "DROP inside an EXECUTE string → 1" 1 "do \$\$ begin execute 'drop table ' || quote_ident('x'); end \$\$;" 'drop-table'
+sqlcase "DROP in a plain string with ; inside → 1" 1 "select 'a; drop table x';" 'drop-table'
+sqlcase "commented-out DROP (line) → 0" 0 '-- drop table t;\nselect 1;' 'PASS'
+sqlcase "commented-out DROP (block) → 0" 0 '/* drop table t;\n delete from x; */ select 1;' 'PASS'
+sqlcase "unclosed quote → 2" 2 "select 'abc;\ndrop table t;" 'unclosed'
+sqlcase "unclosed dollar quote → 2" 2 'do $$ begin null; end;' 'unclosed'
+sqlcase "unclosed block comment → 2" 2 '/* never ends\nselect 1;' 'unclosed'
+sqlcase "marker with reason on first line → 0" 0 'drop table t; -- destructive-ok: replaced by u' 'allowed by marker=1'
+sqlcase "marker with reason on line above → 0" 0 '-- destructive-ok: replaced by u\ndrop table\n  t;' 'allowed by marker=1'
+sqlcase "marker without reason → 1" 1 'drop table t; -- destructive-ok:' 'without a reason'
+sqlcase "marker on previous code line does not cover next → 1" 1 'select 1; -- destructive-ok: x\ndrop table t;' 'drop-table'
+newd c-sh; printf '#!/bin/sh\n# rm -rf /\ndocker volume rm data\n' > "$d/scripts.sh"; commit "$d"
+expect "shell: docker volume rm → 1, commented rm -rf ignored" 1 destructive.sh "$d" "docker-volume-rm"
+newd c-sh2; printf 'rm -rf /\n' > "$d/x.sh"; commit "$d"; expect "shell: rm -rf / → 1" 1 destructive.sh "$d" "rm-rf-root"
+newd c-sh3; printf 'rm -rf /tmp/build\ngit push origin v1 --force\n' > "$d/x.sh"; commit "$d"; expect "shell: rm in a subdir and tag force-push → 0" 0 destructive.sh "$d" "PASS"
+newd c-sh4; printf 'git push --force origin main\n' > "$d/x.sh"; commit "$d"; expect "shell: force push to main → 1" 1 destructive.sh "$d" "force-push"
+newd c-sh5; printf '# destructive-ok: cleanup of the CI box\ndocker volume prune -f\n' > "$d/x.sh"; commit "$d"; expect "shell: marker on comment line above → 0" 0 destructive.sh "$d" "PASS"
+# old cases
+newd c-old; printf 'drop table t;\n' > "$d/supabase/migrations/1.sql"; mkdir "$d/platform-old-cases"
+printf 'supabase/migrations/1.sql\t1\tlegacy migration, already applied\tdrop table t\n' > "$d/platform-old-cases/destructive.txt"; commit "$d"
+expect "listed old case → 0" 0 destructive.sh "$d" "PASS"
+printf 'drop table t;\n\nDROP TABLE   t;\n' > "$d/supabase/migrations/1.sql"; commit "$d"
+expect "listed count 1 with 2 hits (second differs in case) → 1" 1 destructive.sh "$d" "drop-table"
+printf 'drop table t;\ndrop table t;\n' > "$d/supabase/migrations/1.sql"; commit "$d"
+expect "listed count 1 with 2 identical hits → 1" 1 destructive.sh "$d" "1 more than the 1 listed"
+printf 'select 1;\n' > "$d/supabase/migrations/1.sql"; commit "$d"
+expect "listed but gone → 0 and reported" 0 destructive.sh "$d" "no longer present"
+printf 'supabase/migrations/1.sql\t1\t\tdrop table t\n' > "$d/platform-old-cases/destructive.txt"; printf 'drop table t;\n' > "$d/supabase/migrations/1.sql"; commit "$d"
+expect "old case without reason → 1" 1 destructive.sh "$d" "without a reason"
+newd c-none; rm -rf "$d/supabase"; echo hi > "$d/README.md"; commit "$d"
+expect "no matching files → 2" 2 destructive.sh "$d" "0 files"
+newd c-excl; mkdir -p "$d/fixtures"; echo "drop table t;" > "$d/fixtures/a.sql"; echo "select 1;" > "$d/supabase/migrations/1.sql"
+cfg "$d" '{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce","exclude":[{"glob":"fixtures/**","reason":"test fixtures"}]},"build":{"mode":"off","reason":"x"}}}'; commit "$d"
+expect "excluded glob with reason → 0, scope printed" 0 destructive.sh "$d" "exclude=\['fixtures/\*\*'\]"
+newd c-narrow; echo "drop table t;" > "$d/supabase/migrations/1.sql"; echo "select 1;" > "$d/ok.sql"
+cfg "$d" '{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce","paths":["ok.sql"]},"build":{"mode":"off","reason":"x"}}}'; commit "$d"
+expect "narrowed paths are printed in the scope" 0 destructive.sh "$d" "paths=\['ok.sql'\] .*files matched=1"
+
+echo "== C5 build"
+bunlock() {  # create package.json + bun.lock in $1 with typescript
+  ( cd "$1" && printf '{"name":"fx","private":true,"devDependencies":{"typescript":"5.6.3"}}\n' > package.json \
+    && env -i PATH="$(dirname "$(bash "$CHECKS/fetch-tool.sh" bun "$T/tools")"):/usr/bin:/bin" HOME="$T/bunhome" bun install >/dev/null 2>&1 ); }
+cfgb() { cfg "$1" "{\"version\":1,\"checks\":{\"secrets\":{\"mode\":\"enforce\"},\"destructive\":{\"mode\":\"enforce\"},\"build\":{\"mode\":\"enforce\",\"commands\":$2,\"projects\":$3,\"not_projects\":${4:-[]}}}}"; }
+newb() { d=$(mkrepo "$1"); printf 'node_modules\n' > "$d/.gitignore"; bunlock "$d"; printf '{"compilerOptions":{"strict":true,"noEmit":true},"include":["src"]}\n' > "$d/tsconfig.json"; mkdir -p "$d/src"; echo 'export const a: number = 1;' > "$d/src/a.ts"; }
+newb b0; cfgb "$d" '["true","test -d node_modules"]' '["tsconfig.json"]'; commit "$d"
+expect "passing commands and typecheck → 0" 0 build.sh "$d" "PASS"
+newb b1; cfgb "$d" '["true","false"]' '["tsconfig.json"]'; commit "$d"
+expect "failing command → 1" 1 build.sh "$d" "command failed: false"
+newb b2; mkdir -p "$d/pkg2/src"; echo 'export const b: number = "x";' > "$d/pkg2/src/b.ts"
+printf '{"compilerOptions":{"strict":true,"noEmit":true},"include":["src"]}\n' > "$d/pkg2/tsconfig.json"
+cfgb "$d" '["true"]' '["tsconfig.json","pkg2/tsconfig.json"]'; commit "$d"
+expect "type error in a second project → 1" 1 build.sh "$d" "typecheck failed"
+newb b3; mkdir -p "$d/pkg2"; printf '{}\n' > "$d/pkg2/tsconfig.json"; cfgb "$d" '["true"]' '["tsconfig.json"]'; commit "$d"
+expect "unlisted tsconfig → 2" 2 build.sh "$d" "not named"
+newb b3b; mkdir -p "$d/pkg2"; printf '{}\n' > "$d/pkg2/tsconfig.json"; cfgb "$d" '["true"]' '["tsconfig.json"]' '[{"path":"pkg2/tsconfig.json","reason":"generated stub"}]'; commit "$d"
+expect "tsconfig in not_projects with reason → 0" 0 build.sh "$d" "PASS"
+newb b4; mkdir -p "$d/sub/node_modules/x"; echo x > "$d/sub/node_modules/x/i.js"; cfgb "$d" '["true"]' '["tsconfig.json"]'; git -C "$d" add -A -f; git -C "$d" commit -q -m nm
+expect "tracked node_modules → 1" 1 build.sh "$d" "tracked node_modules"
+newb b5; cfgb "$d" '[]' '["tsconfig.json"]'; commit "$d"
+expect "no commands → 2" 2 build.sh "$d" "commands"
+newb b6; cfgb "$d" '["true"]' '["tsconfig.json"]'; echo '{"name":"fx","private":true,"devDependencies":{"typescript":"5.6.2"}}' > "$d/package.json"; commit "$d"
+expect "lockfile out of date → 1 with fix message" 1 build.sh "$d" "lockfile out of date"
+newb b7; cfgb "$d" '["test ! -e leftover"]' '["tsconfig.json"]'; mkdir -p "$d/deep/node_modules/y"; echo 1 > "$d/deep/node_modules/y/z"; commit "$d"
+expect "leftover untracked node_modules is removed before install → 0" 0 build.sh "$d" "PASS"
+newb b8; cfgb "$d" '["true"]' '["tsconfig.json"]'; rm "$d/bun.lock"; commit "$d"
+expect "no lockfile → 2" 2 build.sh "$d" "bun.lock"
+newb b9; cfgb "$d" '["true"]' '["tsconfig.json"]'; python3 -I -c 'import json,sys;p=sys.argv[1]+"/platform.config.json";c=json.load(open(p));c["checks"]["build"]["node"]="1.2.3";json.dump(c,open(p,"w"))' "$d"; commit "$d"
+expect "unpinned node version in config → 2" 2 build.sh "$d" "not pinned"
+
+newb b10; rm "$d/tsconfig.json"; printf '{"files":[],"references":[{"path":"./tsconfig.app.json"}]}\n' > "$d/tsconfig.json"
+printf '{"compilerOptions":{"strict":true,"composite":true,"noEmit":false,"outDir":"dist"},"include":["src"]}\n' > "$d/tsconfig.app.json"; echo 'export const a: number = "x";' > "$d/src/a.ts"
+cfgb "$d" '["true"]' '["tsconfig.json"]' '[{"path":"tsconfig.app.json","reason":"covered through references"}]'; commit "$d"
+expect "solution tsconfig with references: error in referenced project → 1 (plain --noEmit would pass)" 1 build.sh "$d" "tsc -b"
+
+echo; echo "checks: $PASS passed, $FAILN failed"
+[ "$FAILN" -eq 0 ]
