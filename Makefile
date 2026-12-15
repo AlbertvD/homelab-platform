@@ -18,3 +18,5 @@ test-platform: ## Run self-tests for eval scripts and workflows
 	@bash tests/platform/test-checks.sh
 	@bash tests/platform/test-gate-local.sh
 	@python3 tests/platform/test-decide.py
+	@bash tests/platform/test-gate-ci.sh
+	@python3 tests/platform/test-gate-workflow.py

@@ -85,7 +85,7 @@ for c in CHECKS:
     check(f"{c}: runs gate-run.sh {c} with --event-file, --expect from the config job's policy_sha", f"checks/gate-run.sh {c} app" in body and '--event-file "$GITHUB_EVENT_PATH"' in body and '--expect "$POLICY_SHA"' in body and any(sq(s.get("env", {}).get("POLICY_SHA")) == "${{needs.config.outputs.policy_sha}}" for s in jobs[c]["steps"]))
     check(f"{c}: prints git rev-parse of origin/<default branch> from env (V8-4)", "rev-parse" in body and "origin/$DEFAULT_BRANCH" in body)
 cfg_runs = "\n".join(runs("config"))
-check("config runs only platform scripts (checks/...), git reads and echo: no repo code (6-11)", all(re.search(r"(^|\s)(bash|python3(\s+-I)?)\s+(\S+)", l) is None or re.search(r"(bash|python3(\s+-I)?)\s+platform/checks/", l) for l in cfg_runs.splitlines()))
+check("config runs only platform scripts (checks/...), version prints, git reads and echo: no repo code (6-11)", all(re.search(r"^\s*(bash|python3(\s+-I)?|sh|node|bun|npm|make)\s+(\S+)", l) is None or re.search(r"(bash|python3(\s+-I)?)\s+(platform/checks/|--version)", l) for l in cfg_runs.splitlines()) and "app/" not in re.sub(r"git -C app|gate-\w+\.sh app", "", cfg_runs))
 check("config's summary step writes to $GITHUB_STEP_SUMMARY via gate-summary.sh --out, nothing else", 'gate-summary.sh app' in cfg_runs and '--out "$GITHUB_STEP_SUMMARY"' in cfg_runs)
 gate_body = "\n".join(runs("gate"))
 check("gate: decide.py reads needs from env NEEDS_JSON = toJSON(needs)", any(sq(s.get("env", {}).get("NEEDS_JSON")) == "${{toJSON(needs)}}" for s in jobs["gate"]["steps"]) and "checks/decide.py" in gate_body)
