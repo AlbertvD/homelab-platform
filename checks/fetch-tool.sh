@@ -11,6 +11,7 @@ stop() { echo "COULD NOT CHECK: fetch-tool: $*" >&2; exit 2; }
 [ -n "$name" ] && [ -n "$dest" ] || stop "usage: fetch-tool.sh <name> <dest-dir>"
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) plat=linux-x64 ;;
+  Linux-aarch64) plat=linux-arm64 ;;   # no committed rows: only a test-only tools file (CHECKS_TOOLS_FILE) pins this
   Darwin-arm64) plat=darwin-arm64 ;;
   *) stop "no pinned $name for $(uname -s)-$(uname -m)" ;;
 esac

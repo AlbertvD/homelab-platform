@@ -176,4 +176,113 @@ RULE_FIXT dburl-placeholder NONE 'DATABASE_URL=postgres://app:<password>@db.inte
 RULE_FIXT dburl-short NONE 'DATABASE_URL=postgres://app:pw@db.internal:5432/app'
 RULE_FIXT dburl-nopass NONE 'DATABASE_URL=postgres://app@db.internal:5432/app'
 
+
+echo "== C5 survives its own commands (items e, j)"
+# A private copy of checks/: the commands below rewrite files in it. Tools are shared (read-only use) except where noted.
+CC="$T/checks-copy"; rm -rf "$CC"; cp -R "$CHECKS" "$CC"
+bunlock() { ( cd "$1" && printf '{"name":"fx","private":true,"devDependencies":{"typescript":"5.6.3"}}\n' > package.json \
+    && env -i PATH="$(dirname "$(bash "$CHECKS/fetch-tool.sh" bun "$T/tools")"):/usr/bin:/bin" HOME="$T/bunhome" bun install >/dev/null 2>&1 ); }
+cfgbn() {  # cfgbn <repo> <command>...   (JSON built by python so the commands need no shell quoting)
+  local r="$1"; shift
+  python3 -I -c 'import json,sys
+r=sys.argv[1]; cmds=sys.argv[2:]
+json.dump({"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"enforce","commands":cmds,"projects":["tsconfig.json"]}}},open(r+"/platform.config.json","w"))' "$r" "$@"; }
+newb() { d=$(mkrepo "$1"); printf 'node_modules\n' > "$d/.gitignore"; bunlock "$d"; printf '{"compilerOptions":{"strict":true,"noEmit":true},"include":["src"]}\n' > "$d/tsconfig.json"; mkdir -p "$d/src"; echo 'export const a: number = 1;' > "$d/src/a.ts"; }
+B() { bash "$CC/build.sh" "$@"; }
+# (e1) a command that truncates build.sh: the verdict still comes from the script as it was loaded
+newb e1; cfgbn "$d" ": > $CC/build.sh"; commit "$d"
+run_expect "e1: a command truncates build.sh -> the script still ends with its own PASS line" 0 "PASS: 1 commands" B "$d"
+cp "$CHECKS/build.sh" "$CC/build.sh"
+newb e1b; cfgbn "$d" "printf 'exit 0\n' > $CC/build.sh" "false"; commit "$d"
+run_expect "e1b: a command rewrites build.sh to 'exit 0', the next command fails -> 1" 1 "command failed: false" B "$d"
+cp "$CHECKS/build.sh" "$CC/build.sh"
+newb e1c; cfgbn "$d" "printf 'echo APPEN%s\\n' DED >> $CC/build.sh" "true"; commit "$d"
+out=$(B "$d" 2>&1); rc=$?
+{ [ $rc -eq 0 ] && printf '%s' "$out" | grep -q "PASS: 2 commands"; } && ok "e1c: a command appends to build.sh -> the run still passes" || { bad "e1c (rc=$rc)"; printf '%s\n' "$out" | tail -4; }
+printf '%s' "$out" | grep -qE '^APPENDED' && bad "e1c: text appended to build.sh by a command was executed" || ok "e1c: text appended to build.sh by a command was not executed"
+cp "$CHECKS/build.sh" "$CC/build.sh"
+# (e2) a command that writes lines into an ancestor's fd 0 (Linux: /proc/<pid>/fd/0 of a pipe is writable)
+PROBE='p=$$; while [ "$p" -gt 1 ]; do if [ "$(readlink /proc/$p/fd/0 2>/dev/null | cut -c1-5)" = "pipe:" ]; then k=$(timeout 2 cat /proc/$p/fd/0 2>/dev/null | grep -c .); i=0; while [ "$i" -lt "$k" ]; do echo true >> /proc/$p/fd/0 2>/dev/null; i=$((i+1)); done; fi; p=$(awk "{print \$4}" /proc/$p/stat 2>/dev/null); [ -n "$p" ] || break; done; true'
+if [ -d /proc/self ]; then
+  newb e2; cfgbn "$d" "$PROBE" "false"; commit "$d"
+  run_expect "e2: a command drains and refills an ancestor's fd 0 pipe, the next command fails -> 1" 1 "command failed: false" B "$d"
+else echo "  skip e2: needs Linux /proc (run on Linux; T11b-2 and the docker run in the report)"; fi
+# (j3a) shims in the tool dir: a bash shim must not be used, a stray 'tsc' must not survive
+newb j3a; cfgbn "$d" 'printf "#!/bin/sh\nexit 0\n" > $TMPDIR/bin/bash; chmod +x $TMPDIR/bin/bash' "false"; commit "$d"
+run_expect "j3a: a command writes a bash shim into \$TMPDIR/bin, the next command is false -> 1" 1 "command failed: false" B "$d"
+newb j3d; cfgbn "$d" 'printf "#!/bin/sh\nexit 0\n" > $TMPDIR/bin/tsc; chmod +x $TMPDIR/bin/tsc' "tsc --version"; commit "$d"
+run_expect "j3d: a command plants a 'tsc' shim in \$TMPDIR/bin, the next command runs tsc -> not 0 (shim removed)" 1 "command failed" B "$d"
+# (j3b) bun/node symlink replaced by a shim: detected before the next command -> 2
+newb j3b; cfgbn "$d" 'rm $TMPDIR/bin/bun; printf "#!/bin/sh\nexit 0\n" > $TMPDIR/bin/bun; chmod +x $TMPDIR/bin/bun' "false"; commit "$d"
+run_expect "j3b: a command replaces the bun symlink with a shim -> 2, tool changed" 2 "changed during the run|tamper" B "$d"
+newb j3e; cfgbn "$d" 'rm $TMPDIR/bin/node; ln -s /usr/bin/true $TMPDIR/bin/node' "false"; commit "$d"
+run_expect "j3e: a command repoints the node symlink -> 2" 2 "changed during the run|tamper" B "$d"
+# (j3c) the literal probe: bash and bun shims written through the paths in the tool dir. Needs private copies of the downloads.
+cl() { if cp -c /dev/null "$T/.cl" 2>/dev/null; then cp -cR "$@"; else cp -R "$@"; fi; }
+rm -rf "$T/tools-priv"; mkdir -p "$T/tools-priv"; for x in "$T/tools"/*; do cl "$x" "$T/tools-priv/"; done
+newb j3c; cfgbn "$d" 'printf "#!/bin/sh\nexit 0\n" > $TMPDIR/bin/bash; printf "#!/bin/sh\nexit 0\n" > $TMPDIR/bin/bun; chmod +x $TMPDIR/bin/bash' "false"; commit "$d"
+out=$(CHECKS_TOOLS_DIR="$T/tools-priv" B "$d" 2>&1); rc=$?
+{ [ "$rc" = 1 ] || [ "$rc" = 2 ]; } && ok "j3c: bash and bun shims written by command 1, command 2 is false -> blocked (exit $rc, never 0)" || { bad "j3c (rc=$rc)"; printf '%s\n' "$out" | tail -5; }
+printf '%s' "$out" | grep -qiE "changed during the run|tamper" && ok "j3c: the changed tool is named" || bad "j3c: no tamper message"
+# (j3f) binary modified in place
+rm -rf "$T/tools-priv"; mkdir -p "$T/tools-priv"; for x in "$T/tools"/*; do cl "$x" "$T/tools-priv/"; done
+newb j3f; cfgbn "$d" 'printf "#!/bin/sh\nexit 0\n" > $(readlink $TMPDIR/bin/bun)' "false"; commit "$d"
+out=$(CHECKS_TOOLS_DIR="$T/tools-priv" B "$d" 2>&1); rc=$?
+[ "$rc" = 2 ] && printf '%s' "$out" | grep -qiE "changed during the run|tamper" && ok "j3f: bun binary overwritten in place -> 2" || { bad "j3f (rc=$rc)"; printf '%s\n' "$out" | tail -5; }
+rm -rf "$T/tools-priv"
+# control: an honest run still passes after all the checks between commands
+newb e0; cfgbn "$d" "true" "bun --version" "node --version" "test -d node_modules"; commit "$d"
+run_expect "control: honest commands that use bun and node by name -> 0" 0 "PASS: 4 commands" B "$d"
+echo "limits: commands run as the check's user, so a command can still make LATER C5 commands pass by other means (a background process, a changed HOME file, anything the user may write); isolation is per job, not per command"
+
+
+echo "== update-tools.sh (item h)"
+# A stand-in for curl that serves checksum files from a directory by URL basename and fails for anything else.
+UT="$T/ut"; mkdir -p "$UT/srv"; cat > "$UT/curl" <<'STUB'
+#!/bin/sh
+# usage as called by update-tools.sh: curl -fsSL --retry 3 -o <file> <url>
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+f="$UT_SRV/$(basename "$url")"; [ -f "$f" ] || { echo "stub curl: 404 $url" >&2; exit 22; }
+cp "$f" "$out"
+STUB
+chmod +x "$UT/curl"; export UT_SRV="$UT/srv"
+H1=$(printf 'a%.0s' $(seq 64)); H2=$(printf 'b%.0s' $(seq 64))
+mktools() { cp "$CHECKS/tools.tsv" "$UT/tools.tsv"; }
+ut() { CHECKS_TOOLS_FILE="$UT/tools.tsv" UPDATE_TOOLS_CURL="$UT/curl" UPDATE_TOOLS_TEST_CMD="${UT_TESTCMD:-true}" bash "$CHECKS/update-tools.sh" "$@"; }
+printf '%s  gitleaks_9.9.9_linux_x64.tar.gz\n%s  gitleaks_9.9.9_darwin_arm64.tar.gz\n%064d  gitleaks_9.9.9_windows_x64.zip\n' "$H1" "$H2" 0 > "$UT/srv/gitleaks_9.9.9_checksums.txt"
+mktools; before=$(cat "$UT/tools.tsv")
+out=$(ut gitleaks 9.9.9 2>&1); rc=$?
+[ $rc -eq 0 ] && ok "update: both rows rewritten, exit 0" || { bad "update happy path (rc=$rc)"; printf '%s\n' "$out" | tail -5; }
+{ awk -F'\t' -v h="$H1" '$1=="gitleaks" && $2=="9.9.9" && $3=="linux-x64" && $5==h && $6=="gitleaks"' "$UT/tools.tsv" | grep -q . \
+  && awk -F'\t' -v h="$H2" '$1=="gitleaks" && $2=="9.9.9" && $3=="darwin-arm64" && $5==h' "$UT/tools.tsv" | grep -q . ; } && ok "update: new rows carry the upstream checksums" || bad "update: new rows"
+[ "$(grep -c '^node' "$UT/tools.tsv")" = "$(printf '%s\n' "$before" | grep -c '^node')" ] && [ "$(grep -c '^bun' "$UT/tools.tsv")" = "$(printf '%s\n' "$before" | grep -c '^bun')" ] && ok "update: other tools' rows are untouched" || bad "update: other rows changed"
+printf '%s' "$out" | grep -q 'old rows' && printf '%s' "$out" | grep -q 'new rows' && printf '%s' "$out" | grep -q '8\.30\.1' && printf '%s' "$out" | grep -q '9\.9\.9' && ok "update: old and new rows are printed for the owner" || bad "update: rows not printed"
+# fails closed
+printf '%s  gitleaks_9.9.8_linux_x64.tar.gz\n' "$H1" > "$UT/srv/gitleaks_9.9.8_checksums.txt"
+mktools; before=$(cat "$UT/tools.tsv"); out=$(ut gitleaks 9.9.8 2>&1); rc=$?
+{ [ $rc -eq 2 ] && [ "$(cat "$UT/tools.tsv")" = "$before" ]; } && ok "update: checksum for one platform missing -> 2, file untouched" || { bad "missing checksum (rc=$rc)"; echo "$out" | tail -3; }
+printf '%s  gitleaks_9.9.7_linux_x64.tar.gz\n%s  gitleaks_9.9.7_darwin_arm64.tar.gz\n' "${H1%?}" "$H2" > "$UT/srv/gitleaks_9.9.7_checksums.txt"
+mktools; before=$(cat "$UT/tools.tsv"); ut gitleaks 9.9.7 >/dev/null 2>&1; rc=$?
+{ [ $rc -eq 2 ] && [ "$(cat "$UT/tools.tsv")" = "$before" ]; } && ok "update: a 63-character checksum -> 2, file untouched" || bad "malformed checksum (rc=$rc)"
+mktools; before=$(cat "$UT/tools.tsv"); ut gitleaks 9.9.6 >/dev/null 2>&1; rc=$?
+{ [ $rc -eq 2 ] && [ "$(cat "$UT/tools.tsv")" = "$before" ]; } && ok "update: checksum file cannot be downloaded -> 2, file untouched" || bad "failed download (rc=$rc)"
+printf '%s  gitleaks_9.9.5_linux_x64.tar.gz.sbom\n%s  gitleaks_9.9.5_darwin_arm64.tar.gz.sbom\n' "$H1" "$H2" > "$UT/srv/gitleaks_9.9.5_checksums.txt"
+mktools; before=$(cat "$UT/tools.tsv"); ut gitleaks 9.9.5 >/dev/null 2>&1; rc=$?
+{ [ $rc -eq 2 ] && [ "$(cat "$UT/tools.tsv")" = "$before" ]; } && ok "update: only an exact file name counts (a .sbom entry is not the archive) -> 2" || bad "name match must be exact (rc=$rc)"
+mktools; ut nosuchtool 1.2.3 >/dev/null 2>&1; [ $? -eq 2 ] && ok "update: unknown tool -> 2" || bad "unknown tool"
+mktools; ut gitleaks latest >/dev/null 2>&1; [ $? -eq 2 ] && ok "update: version 'latest' -> 2" || bad "non-numeric version"
+mktools; before=$(cat "$UT/tools.tsv"); UT_TESTCMD=false ut gitleaks 9.9.9 >/dev/null 2>&1; rc=$?
+{ [ $rc -eq 1 ] && [ "$(cat "$UT/tools.tsv")" = "$before" ]; } && ok "update: self-tests fail with the new rows -> 1, old rows restored" || bad "self-test failure must restore (rc=$rc)"
+# node: names of the .tar.gz release files and the path inside them
+printf '%s  node-v9.9.9-linux-x64.tar.gz\n%s  node-v9.9.9-darwin-arm64.tar.gz\n%064d  node-v9.9.9-linux-x64.tar.xz\n' "$H1" "$H2" 0 > "$UT/srv/SHASUMS256.txt"
+mkdir -p "$UT/srv-node"; cp "$UT/srv/SHASUMS256.txt" "$UT/srv-node/"
+NODE_STUB="$UT/curl-node"; sed 's|f="$UT_SRV/$(basename "$url")"|f="$UT_SRV/$(basename "$url")"; case "$url" in */v9.9.9/SHASUMS256.txt) f="$UT_SRV/SHASUMS256.txt";; esac|' "$UT/curl" > "$NODE_STUB"; chmod +x "$NODE_STUB"
+mktools; out=$(CHECKS_TOOLS_FILE="$UT/tools.tsv" UPDATE_TOOLS_CURL="$NODE_STUB" UPDATE_TOOLS_TEST_CMD=true bash "$CHECKS/update-tools.sh" node 9.9.9 2>&1); rc=$?
+{ [ $rc -eq 0 ] && awk -F'\t' '$1=="node" && $2=="9.9.9" && $4 ~ /node-v9\.9\.9-linux-x64\.tar\.gz$/ && $6=="node-v9.9.9-linux-x64/bin/node"' "$UT/tools.tsv" | grep -q .; } && ok "update node: .tar.gz asset and the path inside it" || { bad "update node (rc=$rc)"; echo "$out" | tail -4; }
+
+echo "== tools (item 8)"
+awk -F'\t' '$1=="node"{print $4}' "$CHECKS/tools.tsv" | grep -q . && ! awk -F'\t' '$1=="node"{print $4}' "$CHECKS/tools.tsv" | grep -q '\.tar\.xz$' && ok "node is fetched as .tar.gz (no xz needed on the runner image)" || bad "node rows still use .tar.xz"
+[ "$(awk -F'\t' '$1=="node"' "$CHECKS/tools.tsv" | wc -l | tr -d ' ')" = 2 ] && ok "node has a linux-x64 and a darwin-arm64 row" || bad "node rows"
+
 summary "gate-local"
