@@ -217,6 +217,7 @@ def load_old(repo):
 
 def main():
     repo, cfg = sys.argv[1], json.loads(sys.argv[2])
+    policy = sys.argv[3] if len(sys.argv) > 3 else repo   # old cases come from the policy dir
     inc = [glob_rx(g) for g in cfg["paths"]]
     exc = [glob_rx(e["glob"]) for e in cfg["exclude"]]
     r = subprocess.run(["git", "-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -239,7 +240,7 @@ def main():
     if not files:
         print("COULD NOT CHECK: no file matches the configured paths (0 files scanned)", file=sys.stderr)
         print("  fix: set checks.destructive.paths to what this repo has, or mode off with a reason", file=sys.stderr); return 2
-    old, bad_old, _ = load_old(repo)
+    old, bad_old, _ = load_old(policy)
     problems, hits, allowed, units = list(bad_old), collections.OrderedDict(), 0, 0
     for f in files:
         try: text = open(os.path.join(repo, f), encoding="utf-8", errors="replace").read()

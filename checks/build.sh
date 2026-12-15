@@ -5,7 +5,7 @@
 # is not checked yet (plan step 3a).
 set -u
 source "$(dirname "$0")/lib/common.sh"
-need_repo "${1:-}"
+need_repo "$@"
 load_config build
 if [ "$(cfg_get mode)" = "off" ]; then echo "SKIPPED: build is off: $(cfg_get reason)"; exit 0; fi
 WORK="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"; TOOLDIR="$(mktemp -d "$WORK/checks-tools.XXXXXX")" || check_stop "no temp dir"

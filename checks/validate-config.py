@@ -5,11 +5,11 @@
   validate-config.py <repo-dir> --check NAME --json   print that check's settings as JSON
 Exit 0 valid, 2 invalid/missing (could not check). Unknown keys anywhere = 2.
 """
-import json, os, sys
+import json, os, re, sys
 
 DEFAULT_PATHS = ["supabase/migrations/**", "**/*.sql", "**/*.sh", "scripts/**", ".github/workflows/**"]
 CHECKS = {
-    "secrets": {"mode", "reason"},
+    "secrets": {"mode", "reason", "allow"},
     "destructive": {"mode", "reason", "paths", "exclude"},
     "build": {"mode", "reason", "commands", "projects", "not_projects", "node", "bun"},
 }
@@ -33,6 +33,28 @@ def reasoned(v, where, key):
         if not nonempty_str(e.get(key)) or not nonempty_str(e.get("reason")):
             err(f"{where}[{i}] needs a non-empty '{key}' and a non-empty 'reason'"); continue
         out.append({key: e[key], "reason": e["reason"]})
+    return out
+
+RULE_ID = re.compile(r"[A-Za-z0-9._-]+")
+COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+
+def allow_entries(v, where):
+    """C1 allowlist: exactly the keys reason, rules, commits. Anything else is refused (the entries are turned
+    into a gitleaks config by checks/gl-config.py, which writes only rules and commits)."""
+    out = []
+    if not isinstance(v, list): err(f"{where} must be a list of {{reason, rules, commits}} objects"); return out
+    for i, e in enumerate(v):
+        w = f"{where}[{i}]"
+        if not isinstance(e, dict): err(f"{w} must be an object with exactly 'reason', 'rules' and 'commits'"); continue
+        for k in set(e) - {"reason", "rules", "commits"}: err(f"{w}: unknown key '{k}' (only 'reason', 'rules' and 'commits' are allowed)")
+        ok = set(e) <= {"reason", "rules", "commits"}
+        if not nonempty_str(e.get("reason")): err(f"{w}: needs a non-empty 'reason'"); ok = False
+        rules, commits = e.get("rules"), e.get("commits")
+        if not isinstance(rules, list) or not rules or not all(isinstance(x, str) and RULE_ID.fullmatch(x) for x in rules):
+            err(f"{w}: 'rules' must be a non-empty list of rule ids (letters, digits, '.', '_', '-')"); ok = False
+        if not isinstance(commits, list) or not commits or not all(isinstance(x, str) and COMMIT_ID.fullmatch(x) for x in commits):
+            err(f"{w}: 'commits' must be a non-empty list of full 40-character lower-case hex commit ids"); ok = False
+        if ok: out.append({"reason": e["reason"], "rules": list(rules), "commits": list(commits)})
     return out
 
 def no_dups(pairs):
@@ -72,6 +94,8 @@ def effective(cfg):
             else: out["reason"] = c["reason"]
         elif "reason" in c and not nonempty_str(c["reason"]): err(f"checks.{name}.reason must be non-empty if given")
         w = f"checks.{name}"
+        if name == "secrets":
+            out["allow"] = allow_entries(c.get("allow", []), w + ".allow")
         if name == "destructive":
             out["paths"] = str_list(c["paths"], w + ".paths", 1) if "paths" in c else DEFAULT_PATHS
             out["exclude"] = reasoned(c.get("exclude", []), w + ".exclude", "glob")

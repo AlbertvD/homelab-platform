@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # C1 secrets: gitleaks over the full history of the checked-out commit.
-# Usage: checks/secrets.sh <repo-dir>. Exit 0 passed, 1 violation, 2 could not check.
-# Old cases: the repo's root .gitleaksignore; every fingerprint needs a '# reason' line directly above.
+# Usage: checks/secrets.sh <repo-dir> [--policy-dir <dir>]. Exit 0 passed, 1 violation, 2 could not check.
+# Old cases: the policy's .gitleaksignore (the repo's own, unless the gate gives --policy-dir); every
+# fingerprint needs a '# reason' line directly above. Allowlist: checks.secrets.allow in the policy config.
 set -u
 source "$(dirname "$0")/lib/common.sh"
-need_repo "${1:-}"
+need_repo "$@"
 load_config secrets
 if [ "$(cfg_get mode)" = "off" ]; then echo "SKIPPED: secrets is off: $(cfg_get reason)"; exit 0; fi
 
@@ -19,8 +20,9 @@ COMMITS=$(git_ rev-list --count HEAD 2>/dev/null) || check_stop "cannot count co
 
 [ -f "$REPO/.gitleaks.toml" ] && echo "note: $REPO/.gitleaks.toml is ignored by the gate (platform default rules only)"
 
+# Old cases and allowlist come from the POLICY dir only (the default branch's copy in the gate).
 # Old cases: each fingerprint needs a reason comment on the line directly above.
-IGN="$REPO/.gitleaksignore"; BAD=0; LISTED=0
+IGN="$POLICY/.gitleaksignore"; BAD=0; LISTED=0
 if [ -f "$IGN" ]; then
   prev=""
   while IFS= read -r line || [ -n "$line" ]; do
@@ -41,9 +43,23 @@ fi
 # Scan a fresh bare copy of HEAD's history, not the checkout: git applies .gitattributes (binary, -diff,
 # textconv) of a work tree to 'git log -p', which would hide content from gitleaks (review F1). A bare
 # repo ignores committed attributes. HOME is a temp dir so no user-level attributes apply either.
-# -m shows the diff of merge commits (F2). gitleaks runs with the repo root as working directory, so the
-# only ignore file it can read is the root .gitleaksignore whose reasons were checked above (F7).
+# -m shows the diff of merge commits (F2). gitleaks runs in a fresh dir (see GLWD), so the only ignore file it can read
+# is the policy's .gitleaksignore whose reasons were checked above (F7, 6-1).
 # Exit code 7 is used for leaks so that any other non-zero (crash, bad path) is 'could not check'.
+# gitleaks also reads a .gitleaksignore from its working directory and from its source dir: it runs in a fresh
+# empty dir holding only a copy of the policy's .gitleaksignore (whose reasons were checked above), and its
+# source stays the bare mirror below, which has no work-tree files (review 6-1, V7-3).
+GLWD="$TOOLDIR/glwd"; mkdir -p "$GLWD"; [ ! -f "$IGN" ] || cp "$IGN" "$GLWD/.gitleaksignore"
+GLCFG="$TOOLDIR/gitleaks.toml"; ALLOWS=$(cfg_get allow)
+python3 -I -c 'import json,sys;print(json.dumps({"allow":json.loads(sys.argv[1])}))' "$ALLOWS" >"$TOOLDIR/allow.json" || check_stop "cannot read the allow list"
+python3 -I "$CHECKS_DIR/gl-config.py" "$CHECKS_DIR/gitleaks-default.toml" "$TOOLDIR/allow.json" >"$GLCFG" || check_stop "cannot build the gitleaks config"
+NALLOW=$(python3 -I -c 'import json,sys;print(len(json.loads(sys.argv[1])))' "$ALLOWS")
+mkdir -p "$TOOLDIR/empty"
+if ! ( cd "$GLWD" && clean_env env HOME="$TOOLDIR/home" "$GL" dir "$TOOLDIR/empty" --config "$GLCFG" --no-banner >"$TOOLDIR/cfgcheck.log" 2>&1 ); then
+  sed 's/\x1b\[[0-9;]*m//g' "$TOOLDIR/cfgcheck.log" | tail -3 >&2
+  check_stop "gitleaks cannot load the generated config (an allow entry names a rule id that does not exist in the platform rule set?): checks.secrets.allow"
+fi
+echo "scope: $NALLOW allow entries from the policy config; extra platform rules: $(grep -c '^\[\[rules\]\]' "$CHECKS_DIR/gitleaks-default.toml")"
 OUT=$(mktemp "$WORK/gl.XXXXXX"); trap 'rm -rf "$TOOLDIR" "$OUT" "$OUT.log"' EXIT
 HEADSHA=$(git_ rev-parse HEAD) || check_stop "cannot resolve HEAD"
 MIRROR="$TOOLDIR/mirror.git"; mkdir -p "$TOOLDIR/home"
@@ -52,8 +68,8 @@ clean_env git -C "$MIRROR" fetch -q --no-tags "$REPO" "+${HEADSHA}:refs/scan/hea
 clean_env git -C "$MIRROR" update-ref --no-deref HEAD "$HEADSHA" || check_stop "cannot set scan HEAD"
 echo "limits: content git treats as binary (a NUL byte, UTF-16 text) is not scanned by gitleaks, and a commit that also changes a text file still counts as scanned"
 START=$(date +%s); rc=0
-( cd "$REPO" && clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 "$GL" git "$MIRROR" \
-    --config "$CHECKS_DIR/gitleaks-default.toml" --ignore-gitleaks-allow \
+( cd "$GLWD" && clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 "$GL" git "$MIRROR" \
+    --config "$GLCFG" --ignore-gitleaks-allow \
     --log-opts "-m HEAD" --exit-code 7 --no-banner --redact --report-format json --report-path "$OUT" >"$OUT.log" 2>&1 ) || rc=$?
 SECS=$(( $(date +%s) - START ))
 SCANNED=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT.log" | sed -n 's/.* \([0-9][0-9]*\) commits scanned.*/\1/p' | tail -1)
