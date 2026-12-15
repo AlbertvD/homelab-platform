@@ -12,11 +12,11 @@ The rules are in [roles.md](roles.md) and apply in full. This page is only the m
 `herdr agent prompt <name or pane> "<message>"`. Start with who you are. Do not block on the answer (`--wait`); the reply arrives as a new turn.
 
 ## Every task, in order
-1. Director checks the facts and puts goal and assumptions to the owner (rule 12), then writes `briefs/<ID>.md` from `brief.md`.
-2. Risky work: reviewer checks the design first and answers the "simpler safe way?" question (rule 14).
+1. Director checks the facts and puts goal and assumptions to the owner (rule 4), then writes `briefs/<ID>.md` from `brief.md`.
+2. Reviewer checks every brief before building; for risky work it also answers the "simpler safe way?" question (rule 6).
 3. Builder reads the protocol, the rules and the brief, builds in the worktree, writes `reports/<ID>.md` from `report.md`.
 4. Reviewer, fresh after `/clear`, gets the brief and the diff only, and writes `reviews/<ID>.md` from `review.md`.
-5. Director answers every flag and finding (rule 10), pushes, opens the PR and merges after the owner's approval. Builder and reviewer do none of these.
+5. Director answers every flag and finding (rule 8), pushes, opens the PR and merges after the owner's approval. Builder and reviewer do none of these.
 6. Director adds the row to `logs/tasks.md` (`task-log.md`) and removes the worktree with `scripts/worktree.sh remove`.
 
 ## How a turn ends

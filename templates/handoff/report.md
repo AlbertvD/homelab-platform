@@ -23,7 +23,7 @@ Name any check that was not shown red first, and why.
 ## What I would have done differently
 - <Design or process, one line each.>
 
-## Flags (roles rule 6)
+## Flags (roles rule 11)
 - <Something wrong or better elsewhere, sent to the director; not fixed here.>
 
 <DONE | BLOCKED | QUESTION>: <this file's path>

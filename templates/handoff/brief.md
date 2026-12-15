@@ -1,8 +1,8 @@
 # <ID>: <one-line title>
 
-Version 1. <Which step of the plan this is.> Risk: <normal | risky>. Normal work gets one final review; risky work (login, access, deleting data, money, secrets, production) gets a design check first (roles rule 14).
+Version 1. <Which step of the plan this is.> Risk: <normal | risky>. Every brief is reviewed before building (roles rule 6); risky work (login, access, deleting data, money, secrets, production) also gets the "simpler safe way?" question and a fresh final review.
 
-**Goal.** <What is true afterwards that is not true now, in two or three sentences. Put it to the owner before writing the rest (roles rule 12).>
+**Goal.** <What is true afterwards that is not true now, in two or three sentences. Put it to the owner before writing the rest (roles rule 4).>
 
 **Where.** <Worktree path, branch, base commit. Everything outside it stays unchanged. Say what is off limits: push, PR, workflows, live systems, secrets.>
 

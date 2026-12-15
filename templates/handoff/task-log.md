@@ -1,4 +1,4 @@
-# Record per task (roles rule 17)
+# Record per task (roles rule 14)
 
 Times come from file dates and the log. Fault: brief, code or facts.
 
