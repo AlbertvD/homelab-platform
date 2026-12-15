@@ -48,7 +48,7 @@ echo "installed: bun $(run bun --version), node $(run node --version)"
 TSC="$REPO/node_modules/typescript/bin/tsc"
 [ -f "$TSC" ] || check_stop "typescript is not installed by the repo's lockfile (needed to typecheck)"
 echo "typescript $(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$REPO/node_modules/typescript/package.json") at $REPO/node_modules/typescript (from the repo's lockfile; install scripts are not run)"
-python3 -I "$CHECKS_DIR/build-projects.py" "$REPO" "$CFG_JSON" --nocheck || exit $?
+python3 -I "$CHECKS_DIR/build-projects.py" "$REPO" "$CFG_JSON" --nocheck --node "$NODE" --tsc "$TSC" || exit $?
 NC=$(clean_env git -C "$REPO" grep -lE '^[[:space:]]*//[[:space:]]*@ts-nocheck' -- '*.ts' '*.tsx' '*.mts' '*.cts' 2>/dev/null || true)
 echo "@ts-nocheck: $(printf '%s' "$NC" | grep -c .) file(s) skip typechecking (no policy yet)"; [ -z "$NC" ] || printf '%s\n' "$NC" | head -20 | sed 's/^/  /'
 while read -r kind path; do

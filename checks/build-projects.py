@@ -27,43 +27,44 @@ def jsonc(s):
 repo, cfg = sys.argv[1], json.loads(sys.argv[2])
 NOCHECK = "--nocheck" in sys.argv[3:]
 
-def resolve_extends(base, ext):
-    """Path of the config named by 'extends', or None (package extends are looked up in node_modules)."""
-    cands = [os.path.join(os.path.dirname(base), ext)] if ext.startswith((".", "/")) else \
-            [os.path.join(repo, "node_modules", ext)]
-    for c in cands:
-        for x in (c, c + ".json", os.path.join(c, "tsconfig.json")):
-            if os.path.isfile(x): return x
-    return None
+def show_config(node, tsc, path):
+    """Effective config as TypeScript itself resolves it (extends through relative paths, node_modules and
+    package 'exports', all of it). Exit 2 if tsc cannot produce it."""
+    import subprocess
+    r = subprocess.run([node, tsc, "-p", path, "--showConfig"], cwd=repo, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       env={"PATH": "/usr/bin:/bin", "LANG": "C"})
+    try:
+        if r.returncode: raise ValueError((r.stdout + r.stderr).strip()[:300])
+        return json.loads(r.stdout)
+    except ValueError as e:
+        print(f"COULD NOT CHECK: tsc --showConfig failed for {os.path.relpath(path, repo)}: {e}", file=sys.stderr); sys.exit(2)
 
-def nocheck_files(start):
-    """All configs reachable from start through extends and references; yield (path, noCheck-bool)."""
-    seen, todo, bad = set(), [start], []
+def reachable_projects(start):
+    """The listed project and every project it references (showConfig does not follow references)."""
+    seen, todo = [], [start]
     while todo:
         p = todo.pop()
         if p in seen: continue
-        seen.add(p)
+        seen.append(p)
         try: c = jsonc(open(p, encoding="utf-8").read())
         except (ValueError, OSError) as e:
             print(f"COULD NOT CHECK: {os.path.relpath(p, repo)} is not parseable: {e}", file=sys.stderr); sys.exit(2)
-        if isinstance(c.get("compilerOptions"), dict) and c["compilerOptions"].get("noCheck") is True: bad.append(p)
-        ex = c.get("extends", [])
-        for e in ([ex] if isinstance(ex, str) else ex):
-            r = resolve_extends(p, e) if isinstance(e, str) else None
-            if r: todo.append(r)
         for ref in c.get("references", []) or []:
             rp = os.path.normpath(os.path.join(os.path.dirname(p), ref.get("path", "") if isinstance(ref, dict) else ""))
             if os.path.isdir(rp): rp = os.path.join(rp, "tsconfig.json")
             if os.path.isfile(rp): todo.append(rp)
-    return bad
+    return seen
 
 if NOCHECK:
+    node, tsc = sys.argv[sys.argv.index("--node") + 1], sys.argv[sys.argv.index("--tsc") + 1]
     bad = []
-    for p in sorted(set(cfg["projects"])): bad += nocheck_files(os.path.join(repo, p))
+    for p in sorted(set(cfg["projects"])):
+        for q in reachable_projects(os.path.join(repo, p)):
+            if (show_config(node, tsc, q).get("compilerOptions") or {}).get("noCheck") is True: bad.append(q)
     if bad:
-        for b in sorted(set(bad)): print(f"FAIL: noCheck: true in {os.path.relpath(b, repo)} (a listed project, or a config it extends or references): typechecking is switched off", file=sys.stderr)
+        for b in sorted(set(bad)): print(f"FAIL: noCheck: true in the effective config of {os.path.relpath(b, repo)} (a listed project or one it references; read with tsc --showConfig, so extends of any kind count): typechecking is switched off", file=sys.stderr)
         print("  fix: remove noCheck from that config", file=sys.stderr); sys.exit(1)
-    print("noCheck: none in listed projects, their extends or references"); sys.exit(0)
+    print("noCheck: none in the effective config (tsc --showConfig) of listed projects and their references"); sys.exit(0)
 found = []
 for d, dirs, files in os.walk(repo):
     dirs[:] = [x for x in dirs if x not in ("node_modules", ".git")]
