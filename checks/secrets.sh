@@ -99,8 +99,12 @@ esac
 case "$rc" in
   0) check_pass "no secrets: gitleaks scanned $SCANNED commits of $COMMITS ($LISTED old cases listed, ${SECS}s)"; exit 0 ;;
   7) check_fail "secrets found in history ($SCANNED commits scanned):"
-     python3 -I -c 'import json,sys
-for f in json.load(open(sys.argv[1]))[:20]: print("  %s:%s rule=%s fingerprint=%s" % (f["File"],f["StartLine"],f["RuleID"],f["Fingerprint"]))' "$OUT" >&2 || true
+     python3 -I -c 'import json,sys,collections
+fs = json.load(open(sys.argv[1]))
+for f in fs[:20]: print("  %s:%s rule=%s fingerprint=%s" % (f["File"],f["StartLine"],f["RuleID"],f["Fingerprint"]))
+if len(fs) > 20: print("  ... and %d more" % (len(fs) - 20))
+c = collections.Counter(f["RuleID"] for f in fs)
+print("  by rule: " + ", ".join("%s=%d" % (k, v) for k, v in sorted(c.items())) + " (%d findings)" % len(fs))' "$OUT" >&2 || true
      check_fix "rotate the secret; for a reviewed false positive add its fingerprint to .gitleaksignore with a '# reason' line above"
      exit 1 ;;
   *) tail -5 "$OUT.log" >&2; check_stop "gitleaks failed to run (exit $rc)" ;;

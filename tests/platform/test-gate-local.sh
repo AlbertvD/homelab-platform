@@ -337,6 +337,10 @@ NODE_STUB="$UT/curl-node"; sed 's|f="$UT_SRV/$(basename "$url")"|f="$UT_SRV/$(ba
 mktools; out=$(CHECKS_TOOLS_FILE="$UT/tools.tsv" UPDATE_TOOLS_CURL="$NODE_STUB" UPDATE_TOOLS_TEST_CMD=true bash "$CHECKS/update-tools.sh" node 9.9.9 2>&1); rc=$?
 { [ $rc -eq 0 ] && awk -F'\t' '$1=="node" && $2=="9.9.9" && $4 ~ /node-v9\.9\.9-linux-x64\.tar\.gz$/ && $6=="node-v9.9.9-linux-x64/bin/node"' "$UT/tools.tsv" | grep -q .; } && ok "update node: .tar.gz asset and the path inside it" || { bad "update node (rc=$rc)"; echo "$out" | tail -4; }
 
+echo "== C1 per-rule counts (for the hand runs)"
+d=$(mkrepo cnt); cfg "$d" "$CFG_ALL"; echo "t1 = ghp_$(rand 36 'A-Za-z0-9')" > "$d/a.txt"; echo "x = \"whsec""_$(rand 24 'A-Za-z0-9')\"" > "$d/b.txt"; commit "$d"
+run_expect "a failing run counts findings per rule: 'by rule: github-pat=1 ... platform-stripe-webhook-secret=1'" 1 "by rule:.*github-pat=1.*platform-stripe-webhook-secret=1|by rule:.*platform-stripe-webhook-secret=1.*github-pat=1" bash "$CHECKS/secrets.sh" "$d"
+
 echo "== header nits (item 11)"
 head -20 "$CHECKS/secrets.sh" | grep -q '^# Limits' && head -20 "$CHECKS/secrets.sh" | grep -qi 'binary' && ok "secrets.sh header has a Limits note (binary content is not scanned)" || bad "secrets.sh header lacks a Limits note"
 grep -q 'is not matched SQL built' "$CHECKS/destructive.py" && bad "destructive.py header still has the run-together sentence" || ok "destructive.py header: the 'rm -rf --' limit and the concatenation limit are separate sentences"
