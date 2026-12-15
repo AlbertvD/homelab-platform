@@ -27,7 +27,7 @@ jobs:
 
   image:
     needs: gate
-    if: github.ref == 'refs/heads/main' && needs.gate.result == 'success'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.gate.result == 'success'
     runs-on: ci-plain
     steps:
       - run: echo "build and push the image here"
@@ -35,6 +35,7 @@ jobs:
 
 Rules for the caller side (they are what makes "only a commit that passed can deploy" true):
 
+- Triggers are `push` and `pull_request` only, never `pull_request_target`: there `policy.sh` takes the base sha and checkout takes the base, so a green run says nothing about the PR's code, and `github.ref` is main.
 - Pin `uses:` to a full commit id, never a branch or a tag you do not control.
 - Do not pass `secrets:` and never `secrets: inherit`. The gate needs no secret; the platform is public.
 - The image job has `needs: gate`. Its `if:` is either absent or contains `needs.gate.result == 'success'`. Never
@@ -154,7 +155,8 @@ These are not closed; the gate says so on every run or here.
 - **C2.** A text scan: `rm -rf -- /`, SQL built by concatenation, operations behind another tool or a variable, and
   anything outside the configured paths are not detected; shell files are checked per logical line.
 - **C5.** The commands run as the same user as the check, so a command can make **later** C5 commands pass (a
-  background process, files the next command trusts, system tools that user may write). Isolation is per job, not per
+  background process, files the next command trusts, system tools that user may write). Where that user has sudo
+  (ubuntu-latest) or is root, a command can make the **whole C5 job** pass. Isolation is per job, not per
   command. Tools (node, bun, gitleaks) are fetched with pinned checksums and re-verified between commands. "Tests that
   test nothing" is not checked yet.
 - **Runners.** `master-docker` is not a gate runner. The checks need python3, git, curl, tar, awk, sed, grep, mktemp,

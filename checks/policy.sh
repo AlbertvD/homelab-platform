@@ -99,7 +99,7 @@ print("\x1f".join(["OK", kind, s(repo.get("default_branch")), s(e.get("ref")), s
 fi
 if $HAVE_EXPECT; then
   hex40 "$EXPECT" || check_stop "--expect needs a full 40-character lower-case commit id"
-  [ "$SHA" = "$EXPECT" ] || check_stop "the policy moved: this job computed $SHA, the config job decided on $EXPECT (main changed while the gate was running; run it again)"
+  [ "$SHA" = "$EXPECT" ] || check_stop "the policy moved: this job computed $SHA, the config job decided on $EXPECT (main changed while the gate was running; re-run all jobs)"
 fi
 hex40 "$SHA" && git_ cat-file -e "$SHA^{commit}" 2>/dev/null || check_stop "policy commit $SHA is not in this repo"
 
