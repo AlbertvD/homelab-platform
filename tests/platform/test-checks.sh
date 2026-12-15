@@ -270,5 +270,40 @@ V "$d" >/dev/null 2>&1; [ $? -eq 2 ] && ok "F12 version true → 2" || bad "F12 
 printf '{"version":1,"checks":{"secrets":{"mode":"enforce","mode":"off","reason":"dup"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}' > "$d/platform.config.json"
 V "$d" >/dev/null 2>&1; [ $? -eq 2 ] && ok "F12 duplicate keys → 2" || bad "F12 duplicate keys → 2"
 
+echo "== round 3 (brief v5): only the items of the second review"
+# R2-1: noCheck through an extends that resolves via a package's exports
+newb r21; echo 'export const a: number = "x";' > "$d/src/a.ts"; mkdir -p "$d/cfgpkg"
+printf '{"name":"cfgpkg","version":"1.0.0","exports":{".":"./off.json"}}\n' > "$d/cfgpkg/package.json"; printf '{"compilerOptions":{"noCheck":true}}\n' > "$d/cfgpkg/off.json"
+printf '{"name":"fx","private":true,"devDependencies":{"typescript":"5.6.3","cfgpkg":"file:./cfgpkg"}}\n' > "$d/package.json"
+( cd "$d" && env -i PATH="$(dirname "$(bash "$CHECKS/fetch-tool.sh" bun "$T/tools")"):/usr/bin:/bin" HOME="$T/bunhome" bun install >/dev/null 2>&1 )
+printf '{"extends":"cfgpkg","compilerOptions":{"strict":true,"noEmit":true},"include":["src"]}\n' > "$d/tsconfig.json"
+cfgb "$d" '["true"]' '["tsconfig.json"]'; commit "$d"
+expect "R2-1 noCheck via an extends resolved through package exports → 1" 1 build.sh "$d" "noCheck"
+newb r21b; printf '{"compilerOptions":{"noCheck":true}}\n' > "$d/base.json"; printf '{"extends":"./base.json","compilerOptions":{"strict":true,"noEmit":true},"include":["src"]}\n' > "$d/tsconfig.json"
+cfgb "$d" '["true"]' '["tsconfig.json"]' '[{"path":"base.json","reason":"x"}]'; commit "$d"
+expect "R2-1 control: noCheck via a relative extends → 1" 1 build.sh "$d" "noCheck"
+newb r21c; printf '{"extends":"./missing.json","compilerOptions":{"strict":true,"noEmit":true},"include":["src"]}\n' > "$d/tsconfig.json"
+cfgb "$d" '["true"]' '["tsconfig.json"]'; commit "$d"
+expect "R2-1 --showConfig failing (extends cannot be resolved) → 2" 2 build.sh "$d" "showConfig|could not read"
+# R2-2: a WHERE after the closing ) of a CTE is not the DELETE's own
+sqlcase "R2-2 data-modifying CTE, WHERE only in the outer select → 1" 1 'with d as (delete from users) select 1 where true;' 'delete-without-where'
+sqlcase "R2-2 control: DELETE in a CTE with its own WHERE → 0" 0 'with d as (delete from users where id = 1) select 1;' 'PASS'
+newd r22a; printf 'psql -c "delete from users; select 1 where true"\n' > "$d/x.sh"; commit "$d"; expect "R2-2 shell: WHERE after ; inside the quoted SQL → 1" 1 destructive.sh "$d" "delete-without-where"
+newd r22b; printf "psql -c 'delete from users' -c 'select 1 where true'\n" > "$d/x.sh"; commit "$d"; expect "R2-2 shell: WHERE in the next -c → 1" 1 destructive.sh "$d" "delete-without-where"
+newd r22c; printf 'psql -c "delete from users where id = 1"\n' > "$d/x.sh"; commit "$d"; expect "R2-2 shell control: own WHERE → 0" 0 destructive.sh "$d" "PASS"
+# count rule: gitleaks that prints no count
+mkdir -p "$T/stubtools/gitleaks-8.30.1"; printf '#!/bin/sh\nexit 0\n' > "$T/stubtools/gitleaks-8.30.1/gitleaks"; chmod +x "$T/stubtools/gitleaks-8.30.1/gitleaks"; : > "$T/stubtools/gitleaks-8.30.1/.verified"
+d=$(mkrepo r23); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d"
+out=$(CHECKS_TOOLS_DIR="$T/stubtools" bash "$CHECKS/secrets.sh" "$d" 2>&1); rc=$?
+[ $rc -eq 2 ] && ok "count: gitleaks printing no count → 2" || { bad "count: gitleaks printing no count (rc=$rc)"; printf '%s\n' "$out" | tail -3; }
+d=$(mkrepo r23b); cfg "$d" "$CFG_ALL"; git_ "$d" commit -q --allow-empty -m empty
+out=$(CHECKS_TOOLS_DIR="$T/stubtools" bash "$CHECKS/secrets.sh" "$d" 2>&1); rc=$?
+[ $rc -eq 2 ] && ok "count: nothing counted by anyone (no commit adds content) → 2" || { bad "count: both counts empty/zero (rc=$rc)"; printf '%s\n' "$out" | tail -3; }
+# limits are stated in plain words
+d=$(mkrepo r24); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d"
+expect "limits: C1 says binary content (NUL byte, UTF-16) is not scanned" 0 secrets.sh "$d" "limits:.*binary.*NUL.*UTF-16"
+newd r24b; echo "select 1;" > "$d/supabase/migrations/1.sql"; commit "$d"
+expect "limits: C2 states the remaining text-scan limits" 0 destructive.sh "$d" "limits:.*double-quoted.*(--|rm -rf)"
+
 echo; echo "checks: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]
