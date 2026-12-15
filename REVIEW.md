@@ -2,6 +2,12 @@
 
 Work down in order and check the whole change; a blocking finding does not end the review. Each line is a question; answer it with a command you ran, not with the diff.
 
+## Scope and evidence
+- Review against what the brief asked, not against the builder's report.
+- What the builder says about its own checks is not evidence. Only commands you run are.
+- Stay in scope. A new finding becomes a new task (`docs/guidance/roles.md`, rule 9), unless this change causes it or makes it worse.
+- Do not repeat what the gate already enforces. Print that list with `checks/run.sh <repo-dir> --list --block` and check only what it does not cover.
+
 ## 1. The brief
 - Is every point of the latest brief version in the change, and nothing else?
 - Is each stated proof reproducible by you, in a scratch folder, from the commit under review?
