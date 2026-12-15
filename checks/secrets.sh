@@ -50,6 +50,7 @@ MIRROR="$TOOLDIR/mirror.git"; mkdir -p "$TOOLDIR/home"
 clean_env git init -q --bare "$MIRROR" || check_stop "cannot create scan copy"
 clean_env git -C "$MIRROR" fetch -q --no-tags "$REPO" "+${HEADSHA}:refs/scan/head" || check_stop "cannot copy history for scanning"
 clean_env git -C "$MIRROR" update-ref --no-deref HEAD "$HEADSHA" || check_stop "cannot set scan HEAD"
+echo "limits: content git treats as binary (a NUL byte, UTF-16 text) is not scanned by gitleaks, and a commit that also changes a text file still counts as scanned"
 START=$(date +%s); rc=0
 ( cd "$REPO" && clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 "$GL" git "$MIRROR" \
     --config "$CHECKS_DIR/gitleaks-default.toml" --ignore-gitleaks-allow \
@@ -65,7 +66,11 @@ for raw in sys.stdin.buffer:
     if raw.startswith(b"@@@"): cur=raw[3:].strip(); continue
     if raw.startswith(b"+++ b/") or (raw.startswith(b"Binary files ") and b" and b/" in raw): seen.add(cur)
 print(len(seen))' || echo "")
-case "$rc" in 0|7) [ "$SCANNED" = "$EXPECTED" ] || check_stop "gitleaks scanned ${SCANNED:-?} commits but $EXPECTED commits of the $COMMITS add content (a check that scanned less than it should)";; esac
+case "$rc" in 0|7)
+  case "$SCANNED" in ""|*[!0-9]*) check_stop "gitleaks did not report how many commits it scanned (got '${SCANNED:-nothing}')";; esac
+  case "$EXPECTED" in ""|*[!0-9]*) check_stop "could not count the commits that add content (got '${EXPECTED:-nothing}')";; esac
+  [ "$SCANNED" = "$EXPECTED" ] || check_stop "gitleaks scanned $SCANNED commits but $EXPECTED commits of the $COMMITS add content (a check that scanned less than it should)";;
+esac
 case "$rc" in
   0) check_pass "no secrets: gitleaks scanned $SCANNED commits of $COMMITS ($LISTED old cases listed, ${SECS}s)"; exit 0 ;;
   7) check_fail "secrets found in history ($SCANNED commits scanned):"
