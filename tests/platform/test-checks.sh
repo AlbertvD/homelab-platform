@@ -177,5 +177,100 @@ printf '{"compilerOptions":{"strict":true,"composite":true,"noEmit":false,"outDi
 cfgb "$d" '["true"]' '["tsconfig.json"]' '[{"path":"tsconfig.app.json","reason":"covered through references"}]'; commit "$d"
 expect "solution tsconfig with references: error in referenced project → 1 (plain --noEmit would pass)" 1 build.sh "$d" "tsc -b"
 
+echo "== round 2: false greens from the fresh review (each was a probe; written before the fixes)"
+tok_repo() {  # tok_repo <name> -> repo with a committed token (and the fingerprint in $FP)
+  d=$(mkrepo "$1"); cfg "$d" "$CFG_ALL"; echo "token = $TOKEN" > "$d/leak.txt"; mkdir -p "$d/src"; commit "$d" leak
+  FP=$(cd "$d" && "$GL" git . --config "$CHECKS/gitleaks-default.toml" --log-opts HEAD --exit-code 0 --no-banner --report-format json --report-path "$T/r2.json" >/dev/null 2>&1; python3 -I -c 'import json;print(json.load(open("'"$T"'/r2.json"))[0]["Fingerprint"])')
+}
+# F1: .gitattributes must not reduce what is scanned
+tok_repo r1; echo '* -diff' > "$d/.gitattributes"; commit "$d" attrs
+expect "F1 .gitattributes '* -diff' added later → still 1" 1 secrets.sh "$d" "secrets found"
+d=$(mkrepo r1c); cfg "$d" "$CFG_ALL"; mkdir -p "$d/src"; echo 'src/config.ts binary' > "$d/.gitattributes"; commit "$d" a
+echo "token = $TOKEN" > "$d/src/config.ts"; commit "$d" b
+expect "F1 secret in a file marked binary → 1" 1 secrets.sh "$d" "secrets found"
+d=$(mkrepo r1d); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d" a; echo b > "$d/a"; commit "$d" b; echo c > "$d/a"; commit "$d" c
+expect "F1 pass line prints gitleaks' own commit count" 0 secrets.sh "$d" "gitleaks scanned 3 commits"
+# F2: content added in a merge commit
+d=$(mkrepo r2); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d" base
+git_ "$d" checkout -q -b side; echo s > "$d/s"; commit "$d" side; git_ "$d" checkout -q main; echo m > "$d/m"; commit "$d" main
+git_ "$d" merge -q --no-commit --no-ff side >/dev/null 2>&1; echo "token = $TOKEN" > "$d/evil.txt"; git_ "$d" add -A; git_ "$d" commit -q -m merge
+expect "F2 secret first added in a merge commit → 1" 1 secrets.sh "$d" "secrets found"
+d=$(mkrepo r2c); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d" base
+git_ "$d" checkout -q -b side; echo s > "$d/s"; commit "$d" side; git_ "$d" checkout -q main; echo m > "$d/m"; commit "$d" main
+git_ "$d" merge -q --no-ff -m merge side >/dev/null 2>&1
+expect "F2 clean history with a merge → 0 (counts agree)" 0 secrets.sh "$d" "gitleaks scanned 4 commits"
+# F7: a .gitleaksignore in the working directory must not be obeyed
+tok_repo r7; mkdir -p "$T/wd7"; printf '%s\n' "$FP" > "$T/wd7/.gitleaksignore"
+out=$(cd "$T/wd7" && bash "$CHECKS/secrets.sh" "$d" 2>&1); rc=$?
+[ $rc -eq 1 ] && ok "F7 bare fingerprint in the caller's working directory is not obeyed → 1" || { bad "F7 working-directory ignore file (rc=$rc)"; printf '%s\n' "$out" | tail -3; }
+
+# F3: commands must not eat each other's stdin
+newb r3; cfgb "$d" '["cat >/dev/null","false"]' '["tsconfig.json"]'; commit "$d"
+expect "F3 first command reads stdin, second fails → 1" 1 build.sh "$d" "command failed: false"
+newb r3b; cfgb "$d" '["cat >/dev/null","true"]' '["tsconfig.json"]'; commit "$d"
+expect "F3 pass line counts both commands" 0 build.sh "$d" "2 commands"
+# F4: scripts, noCheck, ts-nocheck, version
+newb r4; echo 'export const a: number = "x";' > "$d/src/a.ts"
+python3 -I -c 'import json,sys;p=sys.argv[1]+"/package.json";c=json.load(open(p));c["scripts"]={"postinstall":"printf \"process.exit(0)\" > node_modules/typescript/bin/tsc"};json.dump(c,open(p,"w"))' "$d"
+cfgb "$d" '["true"]' '["tsconfig.json"]'; commit "$d"
+expect "F4 postinstall overwriting tsc must not make a type error pass → 1" 1 build.sh "$d" "typecheck failed"
+newb r4b; echo 'export const a: number = "x";' > "$d/src/a.ts"
+printf '{"compilerOptions":{"strict":true,"noEmit":true,"noCheck":true},"include":["src"]}\n' > "$d/tsconfig.json"; cfgb "$d" '["true"]' '["tsconfig.json"]'; commit "$d"
+expect "F4 noCheck in a listed project → 1" 1 build.sh "$d" "noCheck"
+newb r4c; echo 'export const a: number = "x";' > "$d/src/a.ts"
+printf '{"compilerOptions":{"noCheck":true}}\n' > "$d/base.json"; printf '{"extends":"./base.json","compilerOptions":{"strict":true,"noEmit":true},"include":["src"]}\n' > "$d/tsconfig.json"
+cfgb "$d" '["true"]' '["tsconfig.json"]' '[{"path":"base.json","reason":"x"}]'; commit "$d"
+expect "F4 noCheck in an extended config → 1" 1 build.sh "$d" "noCheck"
+newb r4d; printf '{"files":[],"references":[{"path":"./tsconfig.app.json"}]}\n' > "$d/tsconfig.json"
+printf '{"compilerOptions":{"strict":true,"composite":true,"noCheck":true,"outDir":"dist"},"include":["src"]}\n' > "$d/tsconfig.app.json"
+cfgb "$d" '["true"]' '["tsconfig.json"]' '[{"path":"tsconfig.app.json","reason":"referenced"}]'; commit "$d"
+expect "F4 noCheck in a referenced project → 1" 1 build.sh "$d" "noCheck"
+newb r4e; printf '// @ts-nocheck\nexport const a: number = "x";\n' > "$d/src/a.ts"; cfgb "$d" '["true"]' '["tsconfig.json"]'; commit "$d"
+expect "F4 @ts-nocheck files are counted and listed" 0 build.sh "$d" "@ts-nocheck.*1 file.*src/a.ts|src/a.ts"
+expect "F4 resolved typescript version and path are printed" 0 build.sh "$d" "typescript 5\.6\.3 .*node_modules/typescript"
+# F11: unclosed /* in a tsconfig
+newb r11; printf '{ /* never closed\n"compilerOptions":{}}\n' > "$d/tsconfig.json"; cfgb "$d" '["true"]' '["tsconfig.json"]'; commit "$d"
+perl -e 'alarm 40; exec @ARGV' bash "$CHECKS/build.sh" "$d" >"$T/r11.out" 2>&1; rc=$?
+pkill -f "build-projects.py $d" 2>/dev/null   # a hung child must not outlive the test
+[ $rc -eq 2 ] && ok "F11 unclosed /* in a tsconfig → 2, no hang" || { bad "F11 (rc=$rc; 142 = hang)"; }
+
+# F5: symlinks
+newd r5; echo "select 1;" > "$d/supabase/migrations/1.sql"; mkdir -p "$d/docs"; echo "drop table users;" > "$d/docs/notes.txt"
+ln -s ../../docs/notes.txt "$d/supabase/migrations/2.sql"; commit "$d"
+expect "F5 symlink to a file inside the repo is scanned through its target → 1" 1 destructive.sh "$d" "drop-table"
+newd r5b; echo "select 1;" > "$d/supabase/migrations/1.sql"; echo "drop table users;" > "$T/outside.txt"; ln -s "$T/outside.txt" "$d/supabase/migrations/2.sql"; commit "$d"
+expect "F5 symlink pointing outside the repo → 2" 2 destructive.sh "$d" "outside the repo"
+# F6: forms the first patterns missed
+sqlcase "F6 TRUNCATE in a DO body → 1" 1 'do $$ begin truncate users; end $$;' 'truncate'
+sqlcase "F6 TRUNCATE in an EXECUTE string in a DO body → 1" 1 "do \$\$ begin execute 'truncate users'; end \$\$;" 'truncate'
+sqlcase "F6 TRUNCATE of a name starting with _ → 1" 1 'truncate _audit;' 'truncate'
+sqlcase "F6 ALTER TABLE DROP col (no COLUMN) → 1" 1 'alter table t drop c;' 'drop-column'
+sqlcase "F6 ALTER TABLE DROP IF EXISTS col → 1" 1 'alter table t drop if exists c;' 'drop-column'
+sqlcase "F6 ALTER TABLE ONLY schema.t DROP col → 1" 1 'alter table only public.t drop c, add d int;' 'drop-column'
+sqlcase "F6 DROP CONSTRAINT is not a column drop → 0" 0 'alter table t drop constraint k;' 'PASS'
+sqlcase "F6 ALTER COLUMN DROP DEFAULT / NOT NULL → 0" 0 'alter table t alter column c drop default, alter column d drop not null;' 'PASS'
+sqlcase "F6 trigger 'BEFORE TRUNCATE ON' and GRANT TRUNCATE are not truncations → 0" 0 'create trigger x before truncate on t for each statement execute function f();\ngrant truncate on t to r;' 'PASS'
+sqlcase "F6 DELETE with WHERE only inside a CTE → 1" 1 'with x as (select 1 where true) delete from users;' 'delete-without-where'
+sqlcase "F6 DELETE with WHERE only in RETURNING → 1" 1 "delete from users returning 'where';" 'delete-without-where'
+sqlcase "F6 DELETE USING with its own WHERE → 0" 0 'delete from t using u where t.id = u.id;' 'PASS'
+sqlcase "F6 limits (dynamic SQL) are stated in the output" 0 'select 1;' 'not detected'
+# F8: shell line mode
+newd r8a; printf 'git push origin main \\\n  --force\n' > "$d/x.sh"; commit "$d"; expect "F8 backslash-continued force push → 1" 1 destructive.sh "$d" "force-push"
+newd r8b; printf 'rm -rf \\\n  /\n' > "$d/x.sh"; commit "$d"; expect "F8 backslash-continued rm -rf / → 1" 1 destructive.sh "$d" "rm-rf-root"
+newd r8c; printf 'rm --recursive --force /\n' > "$d/x.sh"; commit "$d"; expect "F8 long options rm → 1" 1 destructive.sh "$d" "rm-rf-root"
+newd r8d; printf 'psql "$DB" -c "TRUNCATE users"\n' > "$d/x.sh"; commit "$d"; expect "F8 TRUNCATE inside quoted SQL in shell → 1" 1 destructive.sh "$d" "truncate"
+newd r8e; printf 'echo "destructive-ok: x"; docker volume rm data\n' > "$d/x.sh"; commit "$d"; expect "F8 marker outside a # comment does not allow → 1" 1 destructive.sh "$d" "docker-volume-rm"
+newd r8f; printf 'docker volume rm data # destructive-ok: scratch volume\n' > "$d/x.sh"; commit "$d"; expect "F8 marker in a trailing # comment allows → 0" 0 destructive.sh "$d" "PASS"
+# F9
+newd r9; echo "select 1;" > "$d/supabase/migrations/1.sql"; mkdir -p "$d/db"; echo "drop table t;" > "$d/db/seed.SQL"; commit "$d"
+expect "F9 upper-case .SQL extension is matched → 1" 1 destructive.sh "$d" "drop-table"
+# F12
+d=$(mkrepo r12); cfg "$d" '{"version":true,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}'
+V "$d" >/dev/null 2>&1; [ $? -eq 2 ] && ok "F12 version true → 2" || bad "F12 version true → 2"
+printf '{"version":1,"checks":{"secrets":{"mode":"enforce","mode":"off","reason":"dup"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}' > "$d/platform.config.json"
+V "$d" >/dev/null 2>&1; [ $? -eq 2 ] && ok "F12 duplicate keys → 2" || bad "F12 duplicate keys → 2"
+cfg "$d" '{"version":1.0,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}'
+V "$d" >/dev/null 2>&1; [ $? -eq 0 ] && ok "F12 version 1 still valid" || bad "F12 version 1 still valid"
+
 echo; echo "checks: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]
