@@ -1,6 +1,6 @@
 # Review checklist
 
-Work down in order and stop at the first failure that is blocking. Each line is a question; answer it with a command you ran, not with the diff.
+Work down in order and check the whole change; a blocking finding does not end the review. Each line is a question; answer it with a command you ran, not with the diff.
 
 ## 1. The brief
 - Is every point of the latest brief version in the change, and nothing else?

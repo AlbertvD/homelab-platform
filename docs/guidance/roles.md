@@ -12,7 +12,7 @@ How the roles pass work to each other: [handoff.md](handoff.md).
 ## Director
 
 4. **Before every brief:** check the live facts, then put the goal and the assumptions to the owner in two or three sentences. Design starts after the answer.
-5. **Every brief names the plan step it serves.** Work outside the plan goes to the owner first.
+5. **Every brief names the step of the owner's current plan that it serves.** Work outside that plan goes to the owner first.
 6. **Every brief is reviewed before building.** For risky work the reviewer also answers: is there a simpler safe way?
 7. **A statement to the owner about what a change will do on a live system** is labelled checked or unchecked. For a deploy or a database change it goes to the reviewer first.
 8. **Answer every flag:** accept, reject with a reason, or save for later. At most two rounds per point and two "fix first" verdicts per task; then decide, or make the task smaller or split it.
@@ -30,5 +30,5 @@ How the roles pass work to each other: [handoff.md](handoff.md).
 ## Process
 
 13. **Clear the builder and reviewer between tasks**, and before a fresh final review.
-14. **One record per task:** brief versions, review rounds, who found what, where the fault was, and time from brief to approval (from file dates). If cost still cannot be measured by step 6 of the plan, drop this rule.
-15. **These rules are tried until step 6 of the plan.** A rule that was not used by then is dropped.
+14. **One record per task:** brief versions, review rounds, who found what, where the fault was, and time from brief to approval (from file dates). If cost still cannot be measured by the next review of these rules, drop this rule.
+15. **The owner reviews these rules at the end of each plan** (the current one: at its decision step). A rule that was not used by then is dropped.

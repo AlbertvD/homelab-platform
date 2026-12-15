@@ -18,4 +18,4 @@ Version 1. <Which step of the plan this is.> Risk: <normal | risky>. Every brief
 
 Report in <path>. Commit author <name and address>, small commits.
 
-<!-- A changed brief is appended below as "# Version N (why)", with additions only, never edited in place (roles rule 2). -->
+<!-- A changed brief is appended below as "# Version N (why)"; it says which earlier sections it replaces. Earlier versions are never edited (roles rule 2). Anything for the owner goes under "For the owner". -->
