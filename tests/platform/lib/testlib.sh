@@ -22,8 +22,8 @@ mkrepo() { local d="$T/$1"; rm -rf "$d"; mkdir -p "$d"
   git -C "$d" init -q -b main; git -C "$d" config user.email t@example.invalid; git -C "$d" config user.name t; echo "$d"; }
 commit() { git -C "$1" add -A && git -C "$1" commit -q -m "${2:-c}"; }
 cfg() { printf '%s\n' "$2" > "$1/platform.config.json"; }
-CFG_ALL='{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"no build here"}}}'
-CFG_SECRETS_OFF='{"version":1,"checks":{"secrets":{"mode":"off","reason":"branch turns it off"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"no build here"}}}'
+export CFG_ALL='{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"no build here"}}}'
+export CFG_SECRETS_OFF='{"version":1,"checks":{"secrets":{"mode":"off","reason":"branch turns it off"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"no build here"}}}'
 mkpol() {  # mkpol <name> <config-json> -> a policy dir holding only the config
   local d="$T/pol-$1"; rm -rf "$d"; mkdir -p "$d"; printf '%s\n' "$2" > "$d/platform.config.json"; echo "$d"; }
 summary() { echo; echo "$1: $PASS passed, $FAILN failed"; [ "$FAILN" -eq 0 ]; }

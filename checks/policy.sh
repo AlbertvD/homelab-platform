@@ -65,7 +65,7 @@ print("\t".join(["OK", kind, s(repo.get("default_branch")), s(e.get("ref")), s(e
     IFS=$'\t' read -r ST KIND DEFAULT PUSHREF PUSHED BASEREF BASESHA <<<"$PARSED"
     [ "$ST" = "OK" ] || check_stop "event file is not usable: ${KIND:-unknown}"
     if [ -n "${GITHUB_EVENT_NAME:-}" ]; then
-      case "$GITHUB_EVENT_NAME" in push) want=push ;; pull_request|pull_request_target) want=pr ;; *) want=other ;; esac
+      case "$GITHUB_EVENT_NAME" in push) want="push" ;; pull_request|pull_request_target) want="pr" ;; *) want="other" ;; esac
       [ "$KIND" = "$want" ] || check_stop "event file looks like a '$KIND' event but GITHUB_EVENT_NAME is '$GITHUB_EVENT_NAME'"
     fi
     [ -n "$DEFAULT" ] || check_stop "the event has no repository.default_branch: cannot tell the default branch (never guessed)"

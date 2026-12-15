@@ -13,7 +13,7 @@ TOKEN="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"
 
 # ---- fixture: a bare origin with main, a clone with origin/HEAD set -----------------------------------
 mkgate() {  # mkgate <name> -> clone at $T/<name>, origin $T/<name>-origin.git; main has CFG_ALL and one clean file
-  local n="$1" o="$T/$1-origin.git" w="$T/$1"
+  local o="$T/$1-origin.git" w="$T/$1"
   rm -rf "$o" "$w"; git init -q --bare -b main "$o"
   local s="$T/$1-seed"; rm -rf "$s"; mkdir -p "$s"; git -C "$s" init -q -b main
   git -C "$s" config user.email t@example.invalid; git -C "$s" config user.name t
@@ -56,11 +56,11 @@ out=$(bash "$CHECKS/policy.sh" "$g" 2>&1 >/dev/null); printf '%s' "$out" | grep 
 echo "== policy.sh extracts only the policy files"
 g=$(mkgate p2); printf '# why\nabc\n' > "$g/.gitleaksignore"; printf '[allowlist]\npaths=[".*"]\n' > "$g/.gitleaks.toml"; mkdir -p "$g/platform-old-cases" "$g/src"
 printf 'x\t1\twhy\tdrop table t\n' > "$g/platform-old-cases/destructive.txt"; echo code > "$g/src/app.ts"; commit "$g" "policy files"; git_ "$g" push -q origin main; git_ "$g" fetch -q
-read -r sha dir < <(bash "$CHECKS/policy.sh" "$g" 2>/dev/null)
+read -r _ dir < <(bash "$CHECKS/policy.sh" "$g" 2>/dev/null)
 { [ -f "$dir/platform.config.json" ] && [ -f "$dir/.gitleaksignore" ] && [ -f "$dir/platform-old-cases/destructive.txt" ]; } && ok "config, .gitleaksignore and platform-old-cases are extracted" || bad "extraction of the three policy paths"
 { [ ! -e "$dir/.gitleaks.toml" ] && [ ! -e "$dir/src" ] && [ ! -e "$dir/a.txt" ]; } && ok "nothing else is extracted" || bad "extra files extracted: $(ls -A "$dir")"
 git_ "$g" rm -q .gitleaksignore; commit "$g" rm; git_ "$g" push -q origin main; git_ "$g" fetch -q
-read -r sha dir < <(bash "$CHECKS/policy.sh" "$g" 2>/dev/null); [ ! -e "$dir/.gitleaksignore" ] && [ -f "$dir/platform.config.json" ] && ok "a path missing from the policy commit is simply absent" || bad "missing path"
+read -r _ dir < <(bash "$CHECKS/policy.sh" "$g" 2>/dev/null); [ ! -e "$dir/.gitleaksignore" ] && [ -f "$dir/platform.config.json" ] && ok "a path missing from the policy commit is simply absent" || bad "missing path"
 ln -s /etc/passwd "$g/.gitleaksignore"; commit "$g" "symlink as policy file"; git_ "$g" push -q origin main; git_ "$g" fetch -q
 run_expect "a symlink among the policy files -> 2" 2 "symlink" bash "$CHECKS/policy.sh" "$g"
 
@@ -103,7 +103,6 @@ d=$(mkrepo a1); cfg "$d" "$CFG_ALL"; T1="ghp_$(rand 36 'A-Za-z0-9')"; T2="ghp_$(
 echo "token = $T1" > "$d/one.txt"; commit "$d" one; C1=$(git_ "$d" rev-parse HEAD)
 echo "token = $T2" > "$d/two.txt"; commit "$d" two; C2=$(git_ "$d" rev-parse HEAD)
 H40="$C1"; H40U=$(printf '%s' "$H40" | tr a-f A-F); GGG=$(printf 'g%.0s' $(seq 40))
-BOTH='"github-pat","generic-api-key"'
 pol=$(mkpol a1 "$(cfg_allow '[{"reason":"fixture","rules":["github-pat","generic-api-key"],"commits":["@C1@"]}]')")
 grep -q "$C1" "$pol/platform.config.json" || bad "fixture config lacks the commit id"
 run_expect "a valid entry hides its commit and rules; the token in the other commit is still found -> 1" 1 "two.txt" bash "$CHECKS/secrets.sh" "$d" --policy-dir "$pol"
@@ -157,7 +156,6 @@ RULE_FIXT() {  # RULE_FIXT <name> <expected-rule-id or NONE> <line>
   local d3; d3=$(mkrepo "r-$1"); cfg "$d3" "$CFG_ALL"; printf '%s\n' "$3" > "$d3/f.txt"; commit "$d3"
   if [ "$2" = NONE ]; then run_expect "near-miss not found: $1" 0 "PASS" bash "$CHECKS/secrets.sh" "$d3"
   else run_expect "found: $1 -> rule $2" 1 "rule=$2" bash "$CHECKS/secrets.sh" "$d3"; fi; }
-A36=$(rand 36 'A-Za-z0-9'); A24D="a1$(rand 22 'A-Za-z')"; 
 RULE_FIXT whsec platform-stripe-webhook-secret "x = \"whsec""_$(rand 24 'A-Za-z0-9')\""
 RULE_FIXT whsec-short NONE "x = \"whsec""_abc\""
 RULE_FIXT sb-secret platform-supabase-secret-key "x = \"sb_secret""_$(rand 30 'A-Za-z0-9_-')\""
