@@ -4,7 +4,7 @@ Work here follows the shared platform rules. Read them before changing anything.
 
 ## Where things are
 - Rules for the three roles: `docs/guidance/roles.md` in the platform repo, at the commit this repo pins in its CI workflow (`uses: …/homelab-platform/…@<commit>`). Handoff mechanics: `docs/guidance/handoff.md`. Skeletons: `templates/handoff/`.
-- Review checklist: `REVIEW.md` in the platform repo, same release. Reviewers work through it in order.
+- Review checklist: `REVIEW.md` in the platform repo, at the same pinned commit. Reviewers work through it in order.
 - This repo's own facts for the checks (folders, commands, each check's mode) live in `platform.config.json`, defined in the platform's `docs/gate.md`. Read them there; they are not repeated here.
 
 ## Run the checks locally
@@ -21,4 +21,4 @@ Nothing merges or deploys unless the platform workflows pass on the exact commit
 A small fix needs one agent. Every brief is reviewed before building. Risky work (access, secrets, deleting data, money, production) also gets a fresh final reviewer.
 
 ## Worktrees
-One per task, outside the repo: `scripts/worktree.sh new <repo-dir> <task>`, run from the platform repo at the pinned release. Never edit, stash, reset or switch branches in the main checkout.
+One per task, outside the repo: `scripts/worktree.sh new <repo-dir> <task>`, run from the platform repo at the pinned commit. Never edit, stash, reset or switch branches in the main checkout.
