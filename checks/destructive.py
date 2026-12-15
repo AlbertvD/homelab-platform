@@ -6,7 +6,11 @@ Used by checks/destructive.sh. Exit 0 passed, 1 violation, 2 could not check.
 bodies. Comments never match; text inside strings DOES match. A dollar-quoted body is scanned
 as its own statements. Other files: line by line, lines starting with '#' never match.
 
-Limits (not detected, by design of a text scan): SQL built by concatenation ('dr' || 'op table'),
+Limits (not detected, by design of a text scan; the same list is printed on every run):
+  - a '#' inside a quoted string counts as the start of a comment when looking for markers
+  - a double-quoted identifier named like a keyword (delete from t as "where") is not interpreted
+  - ALTER TABLE on a quoted name containing a space is not matched by the column-drop pattern
+  - 'rm -rf -- /' (a bare -- before the path) is not matched SQL built by concatenation ('dr' || 'op table'),
 operations hidden behind another tool or a variable, a statement whose WHERE or marker sits in
 a place this scan does not look at, and anything outside the configured paths. Shell files are
 checked per logical line (backslash continuations joined), so SQL spread over several lines
@@ -42,12 +46,19 @@ MARKER_RE = re.compile(r"destructive-ok:([ \t]*)(\S?)")
 TAG_RE = re.compile(r"\$(?:[A-Za-z_\x80-\U0010ffff][A-Za-z0-9_\x80-\U0010ffff]*)?\$")
 
 
+LIMITS = ("limits: not detected: SQL built by concatenation, operations behind other tools; "
+          "a # inside a quoted string counts as a comment for markers; double-quoted identifiers named like "
+          "keywords (as \"where\") are not interpreted; ALTER TABLE on a quoted name with a space is not matched; "
+          "'rm -rf -- /' (with a bare --) is not matched (see checks/destructive.py header)")
+
+
 class Unclosed(Exception):
     pass
 
 
 def own_part(tail):
-    """Depth-0, outside-string text of a statement tail, cut at RETURNING."""
+    """Depth-0, outside-string text of a DELETE's own clause: stops at the ')' that closes the group the
+    DELETE sits in (CTE, subquery), at a ';' and at RETURNING; parenthesised and quoted text is skipped."""
     out, depth, i, n = [], 0, 0, len(tail)
     while i < n:
         c = tail[i]
@@ -61,7 +72,10 @@ def own_part(tail):
             if j >= n: break   # stray quote (e.g. the end of an EXECUTE string): nothing after it is trusted
             i = j + 1; continue
         if c == "(": depth += 1
-        elif c == ")": depth = max(0, depth - 1)
+        elif c == ")":
+            if depth == 0: break          # the group holding the DELETE ends here
+            depth -= 1
+        elif c == ";" and depth == 0: break
         elif depth == 0: out.append(c)
         i += 1
     txt = "".join(out)
@@ -69,14 +83,36 @@ def own_part(tail):
     return txt[:m.start()] if m else txt
 
 
-def delete_without_where(text):
-    """True if some DELETE FROM has no WHERE of its own (a WHERE in a CTE, a subquery or RETURNING does not count)."""
-    return any(not WHERE_RE.search(own_part(text[m.end():])) for m in DELETE_RE.finditer(text))
+def shell_clause(text, start, tail):
+    """In a shell line a DELETE's clause also ends at the end of the quoted string it is in, and at the next -c."""
+    q = None
+    i = 0
+    while i < start:
+        c = text[i]
+        if q is None and c in "'\"": q = c
+        elif q == c: q = None
+        elif q == '"' and c == "\\": i += 1
+        i += 1
+    if q:
+        j = tail.find(q)
+        if j >= 0: tail = tail[:j]
+    m = re.search(r"\s(?:-c|--command)(?:\s|=)", tail)
+    return tail[:m.start()] if m else tail
 
 
-def hits_in(text):
+def delete_without_where(text, shell=False):
+    """True if some DELETE FROM has no WHERE of its own (a WHERE in a CTE, a subquery, after the group or
+    statement that holds the DELETE, or in RETURNING does not count)."""
+    for m in DELETE_RE.finditer(text):
+        tail = text[m.end():]
+        if shell: tail = shell_clause(text, m.start(), tail)
+        if not WHERE_RE.search(own_part(tail)): return True
+    return False
+
+
+def hits_in(text, shell=False):
     found = [n for n, rx in PATTERNS if rx.search(text)]
-    if delete_without_where(text):
+    if delete_without_where(text, shell):
         found.append("delete-without-where")
     return found
 
@@ -198,7 +234,7 @@ def main():
                 print(f"COULD NOT CHECK: {f} is a symlink pointing outside the repo", file=sys.stderr); return 2
             if not os.path.isfile(target):
                 print(f"COULD NOT CHECK: {f} is a symlink to something that is not a regular file (directory or missing)", file=sys.stderr); return 2
-    print("limits: dynamic SQL built by concatenation and operations hidden behind other tools are not detected (see checks/destructive.py header)")
+    print(LIMITS)
     print(f"scope: paths={cfg['paths']} exclude={[e['glob'] for e in cfg['exclude']]} files matched={len(files)}")
     if not files:
         print("COULD NOT CHECK: no file matches the configured paths (0 files scanned)", file=sys.stderr)
@@ -233,7 +269,7 @@ def main():
             if any(not ok for ok, _ in ms): problems.append(f"{f}:{ln}: 'destructive-ok:' marker without a reason")
         for ln, s in items:
             units += 1
-            found = hits_in(s)
+            found = hits_in(s, shell=not f.lower().endswith(".sql"))
             if not found: continue
             ok_here = any(ok for ok, _ in markers.get(ln, []))
             ok_above = any(ok and only for ok, only in markers.get(ln - 1, []))
