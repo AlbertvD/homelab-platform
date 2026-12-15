@@ -1,6 +1,6 @@
 # Review checklist
 
-Work down in order and check the whole change; a blocking finding does not end the review. Each line is a question; answer it with a command you ran, not with the diff.
+Work down in order and check the whole change; a blocking finding does not end the review. Each numbered section's line is a question; answer it with a command you ran, not with the diff.
 
 ## Scope and evidence
 - Review against what the brief asked, not against the builder's report.

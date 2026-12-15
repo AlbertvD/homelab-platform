@@ -8,7 +8,7 @@ Work here follows the shared platform rules. Read them before changing anything.
 - This repo's own facts for the checks (folders, commands, each check's mode) live in `platform.config.json`, defined in the platform's `docs/gate.md`. Read them there; they are not repeated here.
 
 ## Run the checks locally
-- Run `checks/run.sh <repo-dir>` from the pinned platform commit before every commit: it runs the same checks as the gate. `checks/run.sh <repo-dir> --list` shows which checks and settings apply, and runs nothing. A check that cannot run here is a blocker to report, not to skip.
+- Run `checks/run.sh <repo-dir>` from the pinned platform commit after committing, before every push: it runs the same checks as the gate. `checks/run.sh <repo-dir> --list` shows which checks and settings apply, and runs nothing. A check that cannot run here is a blocker to report, not to skip.
 
 ## The gate
 Nothing merges or deploys unless the platform workflows pass on the exact commit being built.
