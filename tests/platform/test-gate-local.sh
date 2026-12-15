@@ -356,6 +356,16 @@ fpo=$(cd "$d" && "$GL" git . --config "$CHECKS/gitleaks-default.toml" --log-opts
 printf '# reviewed\n%s\n' "$fpo" > "$polo/.gitleaksignore"
 run_expect "o control: a full fingerprint is still accepted (the other finding stays) -> 1" 1 "secrets found" bash "$CHECKS/secrets.sh" "$d" --policy-dir "$polo"
 
+# (t, R6) a path containing ':' can spell a reviewed full fingerprint (commit:file:rule:line == file:rule:line of 'C:f.txt')
+d=$(mkrepo t1); cfg "$d" "$CFG_ALL"; printf 'x\nsecret = %s\n' "ghp_$(rand 36 'A-Za-z0-9')" > "$d/f.txt"; commit "$d" one
+c0=$(git_ "$d" rev-parse HEAD)
+polt=$(mkpol t1 "$CFG_ALL"); printf '# reviewed fixture\n%s:f.txt:github-pat:2\n' "$c0" > "$polt/.gitleaksignore"
+run_expect "t control: reviewed old case, no ':' path -> 0" 0 "no secrets" bash "$CHECKS/secrets.sh" "$d" --policy-dir "$polt"
+printf 'x\nsecret = %s\n' "ghp_$(rand 36 'A-Za-z0-9')" > "$d/$c0:f.txt"; commit "$d" evil
+run_expect "t: old cases listed and a path contains ':' -> 2, rename the file" 2 "rename" bash "$CHECKS/secrets.sh" "$d" --policy-dir "$polt"
+rm -f "$polt/.gitleaksignore"
+run_expect "t control: no old cases -> a ':' path is not refused, the new token is found -> 1" 1 "secrets found" bash "$CHECKS/secrets.sh" "$d" --policy-dir "$polt"
+
 # (p, R2) the platform's own helpers are found on a fixed PATH: a sha256sum shim on the caller's PATH is not used
 cl() { if cp -c /dev/null "$T/.cl" 2>/dev/null; then cp -cR "$@"; else cp -R "$@"; fi; }
 rm -rf "$T/tools-priv"; mkdir -p "$T/tools-priv"; for x in "$T/tools"/*; do cl "$x" "$T/tools-priv/"; done

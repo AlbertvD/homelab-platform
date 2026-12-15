@@ -78,6 +78,16 @@ MIRROR="$TOOLDIR/mirror.git"; mkdir -p "$TOOLDIR/home"
 clean_env git init -q --bare "$MIRROR" || check_stop "cannot create scan copy"
 clean_env git -C "$MIRROR" fetch -q --no-tags "$REPO" "+${HEADSHA}:refs/scan/head" || check_stop "cannot copy history for scanning"
 clean_env git -C "$MIRROR" update-ref --no-deref HEAD "$HEADSHA" || check_stop "cannot set scan HEAD"
+# gitleaks compares the ignore file with 'commit:file:rule:line' and with 'file:rule:line' as plain strings, so a file
+# named '<listed commit>:f.txt' would spell a reviewed full fingerprint (review R6). While old cases are listed,
+# no path in the scanned history may contain ':'.
+if [ "$LISTED" -gt 0 ]; then
+  COLON=$(clean_env env HOME="$TOOLDIR/home" git -C "$MIRROR" log -m --name-only -z --format= --no-renames HEAD | tr '\0' '\n' | grep -m3 ':' || true)
+  if [ -n "$COLON" ]; then
+    check_fail "a path in the history contains ':' while old cases are listed: $(printf '%s' "$COLON" | head -3 | tr '\n' ' ')"
+    check_fix "rename the file (no ':' in the path); a ':' in a path can spell a reviewed fingerprint and hide a new secret"; exit 2
+  fi
+fi
 echo "limits: content git treats as binary (a NUL byte, UTF-16 text) is not scanned by gitleaks, and a commit that also changes a text file still counts as scanned"
 START=$(date +%s); rc=0
 ( cd "$GLWD" && clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 "$GL" git "$MIRROR" \
