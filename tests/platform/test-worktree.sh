@@ -48,6 +48,7 @@ check "new: exits 0" 0 "$RC"
 run new "$REPO" t1;            check "new: refuses when folder exists" 1 "$RC"
 git -C "$REPO" branch t2 origin/trunk
 run new "$REPO" t2;            check "new: refuses when branch exists" 1 "$RC"
+case "$OUT" in *"branch exists"*) ok "new: says why (branch exists)";; *) bad "new: branch-exists reason missing: $OUT";; esac
 [ ! -e "$WT/t2" ] && ok "new: no folder left after refusing on branch" || bad "new: folder left behind"
 run new "$REPO";               check "new: refuses without a task" 2 "$RC"
 run new "$REPO" "bad name";    check "new: refuses an invalid branch name" 1 "$RC"
@@ -101,7 +102,22 @@ case "$OUT" in *"not clean"*) ok "remove: says why (not clean)";; *) bad "remove
 
 # remove: unknown task, and never the main checkout
 run remove "$REPO" nothere;    check "remove: refuses an unknown task" 1 "$RC"
-run remove "$REPO" trunk;      check "remove: refuses the main checkout's branch" 1 "$RC"
+# remove: a worktree on the default branch is refused by the default-branch guard itself
+git -C "$REPO" worktree add -q --force "$WT/dflt" trunk
+run remove "$REPO" dflt;       check "remove: refuses a worktree on the default branch" 1 "$RC"
+case "$OUT" in *"on the default branch"*) ok "remove: says why (default branch)";; *) bad "remove: default-branch reason missing: $OUT";; esac
+[ -d "$WT/dflt" ] && ok "remove: default-branch folder kept" || bad "remove: default-branch folder removed"
+
+# remove: a detached worktree with a commit that is nowhere else is refused and kept
+fresh detached
+run new "$REPO" det
+echo lost > "$WT/det/lost.txt"; git -C "$WT/det" add lost.txt; git -C "$WT/det" commit -q -m only-here
+git -C "$WT/det" checkout -q --detach
+git -C "$WT/det" branch -q -D det
+run remove "$REPO" det
+check "remove: refuses a detached worktree" 1 "$RC"
+case "$OUT" in *"not on a branch"*) ok "remove: says why (detached)";; *) bad "remove: detached reason missing: $OUT";; esac
+[ -f "$WT/det/lost.txt" ] && ok "remove: detached folder kept with its commit" || bad "remove: detached work deleted"
 [ -d "$REPO/.git" ] && ok "remove: main checkout untouched" || bad "remove: main checkout damaged"
 
 echo; echo "passed: $PASS  failed: $FAIL"

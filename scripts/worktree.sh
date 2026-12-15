@@ -54,7 +54,9 @@ case "$cmd" in
   remove)
     [ -d "$wt" ] || die "no such worktree: $wt"
     g worktree list --porcelain | grep -qxF "worktree $wt" || die "not a registered worktree: $wt"
-    branch="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$wt" rev-parse --abbrev-ref HEAD)"
+    # Only a worktree on a branch is removed: a detached HEAD may hold commits no branch has.
+    branch="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$wt" symbolic-ref -q --short HEAD)" \
+      || die "refusing: $wt is not on a branch (detached HEAD); check out its branch first"
     default="$(default_branch)"
     [ "$branch" != "$default" ] || die "refusing: $wt is on the default branch"
     [ -z "$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$wt" status --porcelain)" ] \
@@ -62,10 +64,11 @@ case "$cmd" in
     g fetch --quiet origin || die "fetch failed"
     target="origin/$default"
     how=""
-    if g merge-base --is-ancestor "$branch" "$target"; then
+    if g merge-base --is-ancestor "refs/heads/$branch" "$target"; then
       how="ancestor"
     else
-      merged_tree="$(g merge-tree --write-tree "$target" "$branch" 2>/dev/null)" || merged_tree=""
+      merged_tree="$(g merge-tree --write-tree "$target" "refs/heads/$branch" 2>/dev/null)" \
+        || { merged_tree=""; echo "worktree: tree check unavailable or conflicting (needs git 2.38+); only the ancestor check counted" >&2; }
       if [ -n "$merged_tree" ] && [ "$merged_tree" = "$(g rev-parse "$target^{tree}")" ]; then
         how="tree"
       fi
