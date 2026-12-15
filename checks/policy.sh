@@ -70,6 +70,7 @@ print("\t".join(["OK", kind, s(repo.get("default_branch")), s(e.get("ref")), s(e
     fi
     [ -n "$DEFAULT" ] || check_stop "the event has no repository.default_branch: cannot tell the default branch (never guessed)"
   else
+    $IN_CI && check_stop "in CI the policy needs --event-file (the default branch comes from the event, never from origin/HEAD)"
     DEFAULT=$(git_ symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true); DEFAULT="${DEFAULT#origin/}"
     [ -n "$DEFAULT" ] || check_stop "cannot tell the default branch: origin/HEAD is not set (run: git remote set-head origin -a) (never guessed)"
   fi

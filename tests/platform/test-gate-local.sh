@@ -341,6 +341,48 @@ echo "== C1 per-rule counts (for the hand runs)"
 d=$(mkrepo cnt); cfg "$d" "$CFG_ALL"; echo "t1 = ghp_$(rand 36 'A-Za-z0-9')" > "$d/a.txt"; echo "x = \"whsec""_$(rand 24 'A-Za-z0-9')\"" > "$d/b.txt"; commit "$d"
 run_expect "a failing run counts findings per rule: 'by rule: github-pat=1 ... platform-stripe-webhook-secret=1'" 1 "by rule:.*github-pat=1.*platform-stripe-webhook-secret=1|by rule:.*platform-stripe-webhook-secret=1.*github-pat=1" bash "$CHECKS/secrets.sh" "$d"
 
+echo "== fix round 7.2 (o-s)"
+# (o, R1) every fingerprint in the policy .gitleaksignore needs the full commit:file:rule:line
+d=$(mkrepo o1); cfg "$d" "$CFG_ALL"; printf 'x\nsecret = %s\n' "ghp_$(rand 36 'A-Za-z0-9')" > "$d/f.txt"; commit "$d" one
+printf 'x\nsecret = %s\n' "ghp_$(rand 36 'A-Za-z0-9')" > "$d/f.txt"; commit "$d" two
+polo=$(mkpol o1 "$CFG_ALL"); printf '# old test fixture, reviewed\nf.txt:github-pat:2\n' > "$polo/.gitleaksignore"
+run_expect "o: a commit-less fingerprint (file:rule:line) in the policy .gitleaksignore -> 2, not a hidden secret" 2 "full commit" bash "$CHECKS/secrets.sh" "$d" --policy-dir "$polo"
+for bad_fp in "abc123:f.txt:github-pat:2" "$(printf 'a%.0s' $(seq 40)):f.txt:github-pat" "$(printf 'a%.0s' $(seq 40)):f.txt:github-pat:two" "$(printf 'A%.0s' $(seq 40)):f.txt:github-pat:2"; do
+  printf '# reviewed\n%s\n' "$bad_fp" > "$polo/.gitleaksignore"
+  run_expect "o: malformed fingerprint '${bad_fp:0:24}...' -> 2" 2 "full commit" bash "$CHECKS/secrets.sh" "$d" --policy-dir "$polo"
+done
+# control: the full form is still accepted and hides exactly that finding
+fpo=$(cd "$d" && "$GL" git . --config "$CHECKS/gitleaks-default.toml" --log-opts HEAD --exit-code 0 --no-banner --report-format json --report-path "$T/o1.json" >/dev/null 2>&1; python3 -I -c 'import json;print(json.load(open("'"$T"'/o1.json"))[0]["Fingerprint"])')
+printf '# reviewed\n%s\n' "$fpo" > "$polo/.gitleaksignore"
+run_expect "o control: a full fingerprint is still accepted (the other finding stays) -> 1" 1 "secrets found" bash "$CHECKS/secrets.sh" "$d" --policy-dir "$polo"
+
+# (p, R2) the platform's own helpers are found on a fixed PATH: a sha256sum shim on the caller's PATH is not used
+cl() { if cp -c /dev/null "$T/.cl" 2>/dev/null; then cp -cR "$@"; else cp -R "$@"; fi; }
+rm -rf "$T/tools-priv"; mkdir -p "$T/tools-priv"; for x in "$T/tools"/*; do cl "$x" "$T/tools-priv/"; done
+NODE_P=$(bash "$CHECKS/fetch-tool.sh" node "$T/tools-priv"); BUN_P=$(bash "$CHECKS/fetch-tool.sh" bun "$T/tools-priv")
+hsh() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
+mkdir -p "$T/shimbin"
+printf '#!/bin/sh\ncase "$1" in "%s") echo "%s  x";; *) echo "%s  x";; esac\n' "$NODE_P" "$(hsh "$NODE_P")" "$(hsh "$BUN_P")" > "$T/shimbin/sha256sum"; chmod +x "$T/shimbin/sha256sum"
+newb p1; cfgbn "$d" 'printf "#!/bin/sh\nexit 0\n" > $(readlink $TMPDIR/bin/bun)' "false"; commit "$d"
+out=$(PATH="$T/shimbin:$PATH" CHECKS_TOOLS_DIR="$T/tools-priv" bash "$CHECKS/build.sh" "$d" 2>&1); rc=$?
+[ "$rc" = 2 ] && printf '%s' "$out" | grep -qiE "changed during the run" && ok "p: bun overwritten, a lying sha256sum on the caller's PATH -> still 2" || { bad "p (rc=$rc)"; printf '%s\n' "$out" | tail -5; }
+rm -rf "$T/tools-priv"
+
+# (q, R3) the project list is in memory before the first repo code runs: no here-string / process substitution reads after --nocheck
+awk '/--nocheck/{f=1} f' "$CHECKS/build.sh" | grep -nE '<<<|< <\(' | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null && bad "q: build.sh reads a here-string or process substitution after the lockfile tsc call" || ok "q: nothing is read from a here-string or process substitution after the first repo code"
+grep -q 'PROJ_ARR' "$CHECKS/build.sh" && ok "q: the projects are held in an array" || bad "q: no PROJ_ARR in build.sh"
+
+# (r, R4) in CI, policy.sh needs --event-file
+g=$(mkgate r1)
+run_expect "r: GITHUB_ACTIONS=true without --event-file -> 2" 2 "event-file" env GITHUB_ACTIONS=true bash "$CHECKS/policy.sh" "$g"
+run_expect "r control: locally without --event-file still works" 0 "policy:" bash "$CHECKS/policy.sh" "$g"
+
+# (s) Resend keys may hold '_' inside the first 20 characters; identifiers stay allowed
+RULE_FIXT resend-underscore platform-resend-api-key "x = \"re""_$(rand 4 '0-9')_$(rand 3 '0-9')$(rand 26 'A-Za-z')\""
+RULE_FIXT resend-underscore-2 platform-resend-api-key "x = \"re""_$(rand 2 'A-Za-z')_$(rand 2 '0-9')$(rand 22 'A-Za-z')\""
+RULE_FIXT resend-underscore-identifier NONE "const x = re_compute_everything_again_and_again;"
+RULE_FIXT resend-underscore-inside-word NONE "x = \"are""_$(rand 4 '0-9')_$(rand 26 'A-Za-z')\""
+
 echo "== header nits (item 11)"
 head -20 "$CHECKS/secrets.sh" | grep -q '^# Limits' && head -20 "$CHECKS/secrets.sh" | grep -qi 'binary' && ok "secrets.sh header has a Limits note (binary content is not scanned)" || bad "secrets.sh header lacks a Limits note"
 grep -q 'is not matched SQL built' "$CHECKS/destructive.py" && bad "destructive.py header still has the run-together sentence" || ok "destructive.py header: the 'rm -rf --' limit and the concatenation limit are separate sentences"

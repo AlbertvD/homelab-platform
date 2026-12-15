@@ -43,6 +43,8 @@ verify_tools() {
 }
 
 main() {
+  # the platform's own helpers (sha256sum, awk, readlink, ...) come from the system dirs, never from the job's PATH
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
   need_repo "$@"
   load_config build
   if [ "$(cfg_get mode)" = "off" ]; then echo "SKIPPED: build is off: $(cfg_get reason)"; exit 0; fi
@@ -58,6 +60,8 @@ for c in json.loads(sys.argv[1]): sys.stdout.write(c + "\0")' "$CMDS")
   NCMD=${#CMD_ARR[@]}
   [ "$NCMD" -gt 0 ] || check_stop "no commands configured"
   NPROJ=$(printf '%s\n' "$PROJ" | grep -c .)
+  PROJ_ARR=()   # in memory before any repo code runs (no here-string temp file read afterwards)
+  while IFS= read -r _l; do [ -n "$_l" ] && PROJ_ARR+=("$_l"); done < <(printf '%s\n' "$PROJ")
   echo "scope: commands=$CMDS"; echo "scope: projects:"; printf '%s\n' "$PROJ" | sed 's/^/  /'
 
   # versions: config may only name the pinned version (a checksum exists for nothing else)
@@ -102,14 +106,14 @@ except Exception: print("")' "$REPO")
   verify_tools
   python3 -I "$CHECKS_DIR/build-projects.py" "$REPO" "$CFG_JSON" --nocheck --node "$NODE" --tsc "$TSC" || exit $?
   # ---- from here on the repo's code has run: nothing below reads a file or a pipe except the exit codes ----
-  while read -r kind path; do
-    [ -n "$kind" ] || continue
+  for _l in "${PROJ_ARR[@]+"${PROJ_ARR[@]}"}"; do
+    kind="${_l%% *}"; path="${_l#* }"
     if [ "$kind" = "tsc-b" ]; then args=(-b "$path"); else args=(-p "$path" --noEmit); fi
     verify_tools
     if ! run node "$TSC" "${args[@]}" >"$TOOLDIR/tsc.log" 2>&1; then
       head -30 "$TOOLDIR/tsc.log" >&2; check_fail "typecheck failed: tsc ${args[*]}"; check_fix "fix the type errors above"; exit 1; fi
     echo "typecheck ok: tsc ${args[*]}"
-  done <<<"$PROJ"
+  done
 
   n=0
   for cmd in "${CMD_ARR[@]}"; do

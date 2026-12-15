@@ -30,13 +30,13 @@ id = "platform-resend-api-key"
 description = "Resend API key"
 # Not preceded by a letter, digit or underscore, so 'are_...' does not match. An entropy threshold cannot
 # tell a camelCase identifier (re_computeEverythingAgain, 4.05 bits) from a random key (about 4.0), so a match
-# that is only letters is dropped below: a key with no digit at all is treated as an identifier (stated limit).
-regex = '''(?:^|[^A-Za-z0-9_])(re_[A-Za-z0-9]{20,})'''
+# that is only letters is dropped below: a key with no digit at all (letters and '_' only) is treated as an identifier (stated limit).
+regex = '''(?:^|[^A-Za-z0-9_])(re_[A-Za-z0-9_]{20,})'''
 secretGroup = 1
 keywords = ["re_"]
 [[rules.allowlists]]
 regexTarget = "secret"
-regexes = ['''^re_[A-Za-z]+$''']
+regexes = ['''^re_[A-Za-z_]+$''']
 
 [[rules]]
 id = "platform-database-url-password"

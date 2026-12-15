@@ -9,7 +9,7 @@
 #     changes a text file still counts as scanned;
 #   - content inside compressed or committed git objects (a committed .git directory, archives) is not scanned;
 #   - a secret whose shape no rule knows (gitleaks' defaults plus the platform rules in gitleaks-default.toml) is
-#     not found; a 're_' key made only of letters is read as an identifier (see that file);
+#     not found; a 're_' key made only of letters and '_' is read as an identifier (see that file);
 #   - a fingerprint or allowlist commit id names a commit: after a squash or rebase merge the id changes and the
 #     entry has to be listed again on the default branch (docs/gate.md).
 set -u
@@ -41,6 +41,9 @@ if [ -f "$IGN" ]; then
       "#"*) ;;
       *) LISTED=$((LISTED+1))
          p="${prev#"${prev%%[![:space:]]*}"}"
+         if ! printf '%s' "$t" | grep -qE '^[0-9a-f]{40}:.+:[A-Za-z0-9._-]+:[0-9]+$'; then
+           check_fail "old case is not a full fingerprint: $t"
+           check_fix "needs the full commit:file:rule:line (40 hex commit id first); a commit-less 'file:rule:line' would hide every later secret at that place"; exit 2; fi
          if [ "${p#\#}" = "$p" ] || [ -z "$(printf '%s' "${p#\#}" | tr -d '[:space:]')" ]; then
            check_fail "old case without a reason comment directly above: $t"; BAD=1; fi ;;
     esac
