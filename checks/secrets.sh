@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # C1 secrets: gitleaks over the full history of the checked-out commit.
-# Usage: checks/secrets.sh <repo-dir> [--policy-dir <dir>]. Exit 0 passed, 1 violation, 2 could not check.
+# Usage: checks/secrets.sh <repo-dir> [--policy-dir <dir>] [--must-run]. Exit 0 passed, 1 violation, 2 could not check.
 # Old cases: the policy's .gitleaksignore (the repo's own, unless the gate gives --policy-dir); every
 # fingerprint needs a '# reason' line directly above. Allowlist: checks.secrets.allow in the policy config.
 #
@@ -16,7 +16,7 @@ set -u
 source "$(dirname "$0")/lib/common.sh"
 need_repo "$@"
 load_config secrets
-if [ "$(cfg_get mode)" = "off" ]; then echo "SKIPPED: secrets is off: $(cfg_get reason)"; exit 0; fi
+skip_if_off secrets
 
 WORK="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"; TOOLDIR="$(mktemp -d "$WORK/checks-tools.XXXXXX")" || check_stop "no temp dir"
 trap 'rm -rf "$TOOLDIR"' EXIT
@@ -82,7 +82,7 @@ clean_env git -C "$MIRROR" update-ref --no-deref HEAD "$HEADSHA" || check_stop "
 # named '<listed commit>:f.txt' would spell a reviewed full fingerprint (review R6). While old cases are listed,
 # no path in the scanned history may contain ':'.
 if [ "$LISTED" -gt 0 ]; then
-  COLON=$(clean_env env HOME="$TOOLDIR/home" git -C "$MIRROR" log -m --name-only -z --format= --no-renames HEAD | tr '\0' '\n' | grep -m3 ':' || true)
+  COLON=$(clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 git -C "$MIRROR" log -m --name-only -z --format= --no-renames HEAD | tr '\0' '\n' | grep -m3 ':' || true)
   if [ -n "$COLON" ]; then
     check_fail "a path in the history contains ':' while old cases are listed: $(printf '%s' "$COLON" | head -3 | tr '\n' ' ')"
     check_fix "rename the file (no ':' in the path); a ':' in a path can spell a reviewed fingerprint and hide a new secret"; exit 2
@@ -97,7 +97,7 @@ SECS=$(( $(date +%s) - START ))
 SCANNED=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT.log" | sed -n 's/.* \([0-9][0-9]*\) commits scanned.*/\1/p' | tail -1)
 # gitleaks counts a commit when its diff touches at least one file that still exists after it (a commit
 # that only deletes whole files is not counted); count the same way from the attribute-free copy.
-EXPECTED=$(clean_env env HOME="$TOOLDIR/home" git -C "$MIRROR" log -m -p --no-color --no-ext-diff --no-textconv --format='@@@%H' HEAD 2>/dev/null |
+EXPECTED=$(clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 git -C "$MIRROR" log -m -p --no-color --no-ext-diff --no-textconv --format='@@@%H' HEAD 2>/dev/null |
   python3 -I -c 'import sys,re
 seen=set(); cur=None
 for raw in sys.stdin.buffer:

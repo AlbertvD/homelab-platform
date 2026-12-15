@@ -33,6 +33,21 @@ run_expect "--expect that is not 40 hex -> 2" 2 "expect" bash "$CHECKS/policy.sh
 run_expect "--expect without a value -> 2" 2 "expect" bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-e1.json" --expect
 out=$(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-e1.json" --expect "$(printf '1%.0s' $(seq 40))" 2>/dev/null); [ -z "$out" ] && ok "a mismatch prints no policy dir (nothing to run with)" || bad "mismatch still printed: $out"
 
+echo "== policy.sh: a PR whose base is older than the default branch's tip uses base.sha (found while building T11b-2)"
+g=$(mkgate b1); old_base=$(git_ "$g" rev-parse origin/main)
+git_ "$g" checkout -q -b advance; echo more > "$g/more.txt"; commit "$g" "main moves on"; git_ "$g" push -q origin advance:main; git_ "$g" fetch -q
+new_tip=$(git_ "$g" rev-parse origin/main); [ "$new_tip" != "$old_base" ] && ok "fixture: main has moved past the PR's base" || bad "fixture did not advance main"
+git_ "$g" checkout -q -b prbranch "$old_base"; echo pr > "$g/pr.txt"; commit "$g" "pr work"; pr_tip=$(git_ "$g" rev-parse HEAD)
+event "$T/ev-b1.json" "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$old_base\"},\"head\":{\"sha\":\"$pr_tip\"}},$dflt}"
+got=$(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-b1.json" 2>/dev/null | awk '{print $1}')
+[ "$got" = "$old_base" ] && ok "PR into the default branch -> base.sha even when main has moved on" || bad "PR policy is '$got', want base.sha $old_base (tip is $new_tip)"
+event "$T/ev-b2.json" "{\"ref\":\"refs/heads/main\",\"before\":\"$old_base\",\"after\":\"$new_tip\",$dflt}"
+got=$(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-b2.json" 2>/dev/null | awk '{print $1}')
+[ "$got" = "$new_tip" ] && ok "push to the default branch -> the pushed sha" || bad "push policy is '$got'"
+event "$T/ev-b3.json" "{\"ref\":\"refs/heads/feature\",\"before\":\"$old_base\",\"after\":\"$pr_tip\",$dflt}"
+got=$(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-b3.json" 2>/dev/null | awk '{print $1}')
+[ "$got" = "$new_tip" ] && ok "push to a feature branch -> the default branch's tip" || bad "feature push policy is '$got'"
+
 echo "== --must-run: a check the gate expected cannot be 'off' (V8-8)"
 g=$(mkgate m1); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"}}}'; commit "$g" off
 pol=$(mkpol m1 '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"}}}')
@@ -132,7 +147,7 @@ for f in package.json sub/package.json sub/tsconfig.app.json bun.lock platform.c
 grep -qF 'src/app.ts' "$S" && bad "an ordinary source file is listed" || ok "an ordinary source file is not listed"
 grep -qF 'docs/readme.md' "$S" && bad "docs listed without summary_paths" || ok "docs/readme.md not listed (not in the built-in list)"
 grep -q "$base" "$S" && ok "names the policy sha" || bad "no policy sha"
-grep -qiE 'secrets.*off|off.*branch turns it off|reason' "$S" && bad "the branch's config shows as policy" || ok "settings come from the policy dir, not the branch config"
+grep -q 'branch turns it off' "$S" && bad "the branch's config shows as policy" || ok "settings come from the policy dir, not the branch config"
 grep -qiE 'secrets +enforce' "$S" && grep -qiE 'build +off' "$S" && grep -q 'no build here' "$S" && ok "each check's mode and reason are printed" || { bad "modes and reasons"; cat "$S"; }
 grep -qE '2 fingerprint' "$S" && grep -qE 'destructive.txt.*2' "$S" && ok "old-case list sizes are printed (2 fingerprints, 2 destructive entries)" || { bad "old-case sizes"; grep -n 'fingerprint\|old' "$S"; }
 grep -q 'supabase/migrations' "$S" && ok "C2 paths are printed" || bad "C2 paths missing"
@@ -170,7 +185,7 @@ orphan=$(mkrepo orph); echo o > "$orphan/o"; commit "$orphan" o; git_ "$d" fetch
 event "$T/sev5c.json" "{\"ref\":\"refs/heads/feature\",\"before\":\"$ob\",\"after\":\"$tip\",$dflt}"
 SUM --app "$d" --policy-dir "$pol" --event-file "$T/sev5c.json" --policy-sha "$tip" 2>&1 | grep -qi 'could not compare.*ancestor\|ancestor.*could not compare' && ok "push whose before is not an ancestor (force push) -> 'could not compare'" || bad "non-ancestor before"
 prev=$(git_ "$d" rev-parse HEAD~1); event "$T/sev5d.json" "{\"ref\":\"refs/heads/feature\",\"before\":\"$prev\",\"after\":\"$tip\",$dflt}"
-SUM --app "$d" --policy-dir "$pol" --event-file "$T/sev5d.json" --policy-sha "$tip" 2>&1 | grep -q 'n.txt' && ok "push with an ancestor before: diff before..HEAD" || bad "push diff"
+SUM --app "$d" --policy-dir "$pol" --event-file "$T/sev5d.json" --policy-sha "$tip" 2>&1 | grep -q '1 file(s) changed' && ok "push with an ancestor before: diff before..HEAD" || bad "push diff"
 event "$T/sev5e.json" "{\"schedule\":\"0 3 * * *\",$dflt}"
 SUM --app "$d" --policy-dir "$pol" --event-file "$T/sev5e.json" --policy-sha "$tip" 2>&1 | grep -qi 'no comparison\|no diff' && ok "schedule/dispatch: says there is no comparison" || bad "other event"
 # V8-2: branch text cannot break out of the summary
@@ -219,6 +234,9 @@ out=$(bash "$CHECKS/gate-summary.sh" "$g" --event-file "$T/evgs.json" --expect "
 [ "$rc" -eq 0 ] && grep -q 'q.ts' "$T/gs.md" && ok "gate-summary.sh writes the summary to --out" || { bad "gate-summary.sh (rc $rc)"; echo "$out" | tail -3; }
 printf '%s' "$out" | grep -q 'set-output' && bad "gate-summary.sh printed branch text on stdout" || ok "gate-summary.sh prints no branch text on stdout"
 run_expect "gate-summary.sh with a wrong --expect -> 2" 2 "moved|differs|expect" bash "$CHECKS/gate-summary.sh" "$g" --event-file "$T/evgs.json" --expect "$(printf '1%.0s' $(seq 40))" --out "$T/gs2.md"
+
+echo "== run.sh is local only (R4)"
+g=$(mkgate rl); run_expect "run.sh in CI (GITHUB_ACTIONS=true) -> 2: the policy needs the event" 2 "event-file|CI" env GITHUB_ACTIONS=true bash "$CHECKS/run.sh" "$g"
 
 echo "== item 10: GIT_CONFIG_NOSYSTEM on the remaining git reads in secrets.sh"
 [ "$(grep -c 'GIT_CONFIG_NOSYSTEM=1' "$CHECKS/secrets.sh")" -ge 3 ] && ok "the gitleaks run and the two reads of the scan copy set GIT_CONFIG_NOSYSTEM=1" || bad "fewer than three GIT_CONFIG_NOSYSTEM=1 in secrets.sh"

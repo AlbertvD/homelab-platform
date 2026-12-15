@@ -4,9 +4,11 @@
   validate-config.py <repo-dir>                  print run.<check>=true|false and effective settings
   validate-config.py <repo-dir> --check NAME --json   print that check's settings as JSON
   validate-config.py <repo-dir> --github-output  print run_<check>=true|false (the config job appends this to GITHUB_OUTPUT)
+  validate-config.py <repo-dir> --all-json       print {"checks": effective settings per check, "summary_paths": [...]} (the run summary)
   validate-config.py <repo-dir> --block [--policy-sha SHA]   a short markdown "already enforced by the gate" block
 <repo-dir> is the POLICY dir (the default branch's copy), never the checked-out branch.
 Exit 0 valid, 2 invalid/missing (could not check). Unknown keys anywhere = 2.
+summary_paths (optional, top level): extra globs the run summary lists when a change touches them; it only adds to the built-in list.
 """
 import json, os, re, sys
 
@@ -79,8 +81,9 @@ def load(repo):
 def effective(cfg):
     res = {}
     if not isinstance(cfg, dict): err("config must be a JSON object"); return res
-    for k in set(cfg) - {"version", "checks"}: err(f"unknown top-level key '{k}'")
+    for k in set(cfg) - {"version", "checks", "summary_paths"}: err(f"unknown top-level key '{k}'")
     if type(cfg.get("version")) is not int or cfg.get("version") != 1: err("'version' must be 1")
+    if "summary_paths" in cfg: str_list(cfg["summary_paths"], "summary_paths")
     checks = cfg.get("checks")
     if not isinstance(checks, dict): err("'checks' must be an object"); return res
     for k in set(checks) - set(CHECKS): err(f"unknown check '{k}' (known: {', '.join(sorted(CHECKS))})")
@@ -143,6 +146,9 @@ def main():
     if want:
         if want not in res: print(f"COULD NOT CHECK: unknown check {want}", file=sys.stderr); return 2
         print(json.dumps(res[want]) if as_json else json.dumps(res[want], indent=1)); return 0
+    if "--all-json" in a:
+        sp = cfg.get("summary_paths", []) if isinstance(cfg, dict) else []
+        print(json.dumps({"checks": res, "summary_paths": sp}, sort_keys=True)); return 0
     if "--github-output" in a:
         for name in CHECKS: print(f"run_{name}={'true' if res[name]['mode'] == 'enforce' else 'false'}")
         return 0

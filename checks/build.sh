@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# C5 typecheck, tests, build. Usage: checks/build.sh <repo-dir> [--policy-dir <dir>].
+# C5 typecheck, tests, build. Usage: checks/build.sh <repo-dir> [--policy-dir <dir>] [--must-run].
 # Exit 0 passed, 1 violation, 2 could not check.
 # node and bun come from fetch-tool (pinned, checksummed) and are put FIRST on PATH via symlinks in a
 # fresh temp dir; the configured commands run with a clean environment. 'Tests that test nothing'
@@ -47,7 +47,7 @@ main() {
   PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
   need_repo "$@"
   load_config build
-  if [ "$(cfg_get mode)" = "off" ]; then echo "SKIPPED: build is off: $(cfg_get reason)"; exit 0; fi
+  skip_if_off build
   WORK="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"; TOOLDIR="$(mktemp -d "$WORK/checks-tools.XXXXXX")" || check_stop "no temp dir"
   trap 'rm -rf "$TOOLDIR"' EXIT
   START=$(date +%s)
