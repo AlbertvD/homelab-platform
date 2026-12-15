@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Tests for scripts/worktree.sh, using temporary repos (bare origin + clone).
+set -euo pipefail
+
+PLATFORM_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+SCRIPT="$PLATFORM_DIR/scripts/worktree.sh"
+
+# A parent shell inside a hook or worktree exports GIT_*; they would point git at the wrong repo.
+for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+
+PASS=0; FAIL=0
+WORK="$(mktemp -d /tmp/worktree-test.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+
+ok()   { echo "PASS: $1"; PASS=$((PASS + 1)); }
+bad()  { echo "FAIL: $1"; FAIL=$((FAIL + 1)); }
+# check <description> <expected exit> <actual exit>
+check() { if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (expected exit $2, got $3)"; fi; }
+
+# fresh <name>: makes $WORK/<name>/origin.git and $WORK/<name>/repo (clone, default branch "trunk")
+fresh() {
+  local d="$WORK/$1"
+  mkdir -p "$d"
+  git init -q --bare -b trunk "$d/origin.git"
+  git clone -q "$d/origin.git" "$d/repo" 2>/dev/null
+  git -C "$d/repo" checkout -q -b trunk
+  echo one > "$d/repo/a.txt"; git -C "$d/repo" add a.txt; git -C "$d/repo" commit -q -m one
+  git -C "$d/repo" push -q origin trunk
+  git -C "$d/repo" remote set-head origin trunk
+  REPO="$d/repo"; WT="$d/repo-worktrees"
+}
+run() { RC=0; OUT=$(bash "$SCRIPT" "$@" 2>&1) || RC=$?; }
+
+echo; echo "--- worktree.sh self-tests ---"
+
+# new: creates folder and branch from origin's default branch, after a fetch
+fresh new
+git clone -q "$WORK/new/origin.git" "$WORK/new/other" 2>/dev/null
+echo two > "$WORK/new/other/b.txt"; git -C "$WORK/new/other" add b.txt; git -C "$WORK/new/other" commit -q -m two
+git -C "$WORK/new/other" push -q origin HEAD:trunk
+run new "$REPO" t1
+check "new: exits 0" 0 "$RC"
+[ -f "$WT/t1/b.txt" ] && ok "new: fetched first (sees newer origin commit)" || bad "new: fetched first"
+[ "$(git -C "$WT/t1" rev-parse --abbrev-ref HEAD)" = t1 ] && ok "new: branch is the task name" || bad "new: branch name"
+[ "$(git -C "$REPO" rev-parse --abbrev-ref HEAD)" = trunk ] && ok "new: main checkout stays on its branch" || bad "new: main checkout moved"
+
+run new "$REPO" t1;            check "new: refuses when folder exists" 1 "$RC"
+git -C "$REPO" branch t2 origin/trunk
+run new "$REPO" t2;            check "new: refuses when branch exists" 1 "$RC"
+[ ! -e "$WT/t2" ] && ok "new: no folder left after refusing on branch" || bad "new: folder left behind"
+run new "$REPO";               check "new: refuses without a task" 2 "$RC"
+run new "$REPO" "bad name";    check "new: refuses an invalid branch name" 1 "$RC"
+
+# new with explicit base
+git -C "$REPO" fetch -q origin
+run new "$REPO" t3 origin/trunk~1
+check "new: accepts a base" 0 "$RC"
+[ ! -f "$WT/t3/b.txt" ] && ok "new: base is honoured" || bad "new: base ignored"
+
+# remove: unmerged work is refused
+fresh rm1
+run new "$REPO" feat
+echo work > "$WT/feat/w.txt"; git -C "$WT/feat" add w.txt; git -C "$WT/feat" commit -q -m work
+run remove "$REPO" feat
+check "remove: refuses an unmerged branch" 1 "$RC"
+case "$OUT" in *"not merged"*) ok "remove: says why (not merged)";; *) bad "remove: reason missing: $OUT";; esac
+[ -d "$WT/feat" ] && ok "remove: folder kept" || bad "remove: folder removed"
+
+# remove: merged by a real merge (ancestor)
+git -C "$WT/feat" push -q origin feat
+git -C "$REPO" fetch -q origin
+git clone -q "$WORK/rm1/origin.git" "$WORK/rm1/m" 2>/dev/null
+git -C "$WORK/rm1/m" merge -q --no-ff origin/feat -m merge
+git -C "$WORK/rm1/m" push -q origin HEAD:trunk
+run remove "$REPO" feat
+check "remove: merged (ancestor) removes" 0 "$RC"
+case "$OUT" in *"checked by ancestor"*) ok "remove: says it was an ancestor";; *) bad "remove: method not named: $OUT";; esac
+[ ! -d "$WT/feat" ] && ok "remove: folder gone" || bad "remove: folder still there"
+
+# remove: squash merge counts (same tree on origin's default branch)
+fresh sq
+run new "$REPO" sq1
+echo work > "$WT/sq1/w.txt"; git -C "$WT/sq1" add w.txt; git -C "$WT/sq1" commit -q -m work
+git clone -q "$WORK/sq/origin.git" "$WORK/sq/m" 2>/dev/null
+echo work > "$WORK/sq/m/w.txt"; git -C "$WORK/sq/m" add w.txt; git -C "$WORK/sq/m" commit -q -m "squash of sq1"
+git -C "$WORK/sq/m" push -q origin HEAD:trunk
+run remove "$REPO" sq1
+check "remove: squash-merged (same tree) removes" 0 "$RC"
+case "$OUT" in *"checked by tree"*) ok "remove: says it compared the tree";; *) bad "remove: method not named: $OUT";; esac
+
+# remove: dirty worktree refused even when merged
+fresh dirty
+run new "$REPO" d1
+git -C "$REPO" fetch -q origin   # d1 == trunk, so it is merged
+echo scratch > "$WT/d1/untracked.txt"
+run remove "$REPO" d1
+check "remove: refuses a dirty worktree" 1 "$RC"
+case "$OUT" in *"not clean"*) ok "remove: says why (not clean)";; *) bad "remove: reason missing: $OUT";; esac
+[ -d "$WT/d1" ] && ok "remove: dirty folder kept" || bad "remove: dirty folder removed"
+
+# remove: unknown task, and never the main checkout
+run remove "$REPO" nothere;    check "remove: refuses an unknown task" 1 "$RC"
+run remove "$REPO" trunk;      check "remove: refuses the main checkout's branch" 1 "$RC"
+[ -d "$REPO/.git" ] && ok "remove: main checkout untouched" || bad "remove: main checkout damaged"
+
+echo; echo "passed: $PASS  failed: $FAIL"
+[ "$FAIL" -eq 0 ]
