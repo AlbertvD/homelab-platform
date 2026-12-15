@@ -5,19 +5,28 @@ Used by checks/destructive.sh. Exit 0 passed, 1 violation, 2 could not check.
 .sql files: split into statements on ';' outside comments, quoted strings and dollar-quoted
 bodies. Comments never match; text inside strings DOES match. A dollar-quoted body is scanned
 as its own statements. Other files: line by line, lines starting with '#' never match.
+
+Limits (not detected, by design of a text scan): SQL built by concatenation ('dr' || 'op table'),
+operations hidden behind another tool or a variable, a statement whose WHERE or marker sits in
+a place this scan does not look at, and anything outside the configured paths. Shell files are
+checked per logical line (backslash continuations joined), so SQL spread over several lines
+inside a shell script can give false positives (use a marker or an old case).
+
 A marker 'destructive-ok: <reason>' in a comment on the statement's first line, or on a
 comment-only line directly above, allows it. Old cases: platform-old-cases/destructive.txt.
 """
 import json, os, re, subprocess, sys, collections
 
 PATTERNS = [
-    ("rm-rf-root", r"(?:^|[^a-z])rm\s+(?:-[a-z]+\s+)+/\*?(?:[\s\"';&|)]|$)"),
+    ("rm-rf-root", r"(?:^|[^a-z])rm\s+(?:(?:-[a-z]+|--[a-z-]+)\s+)+/\*?(?:[\s\"';&|)]|$)"),
     ("drop-table", r"\bDROP\s+TABLE\b"),
     ("drop-database", r"\bDROP\s+DATABASE\b"),
     ("drop-column", r"\bDROP\s+COLUMN\b"),
     ("drop-schema", r"\bDROP\s+SCHEMA\b"),
+    # ALTER TABLE t DROP c / DROP IF EXISTS c (COLUMN is optional in Postgres); not DROP CONSTRAINT/DEFAULT/NOT NULL
+    ("drop-column", r"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?[\w.\"]+\s*\*?\s*(?:[^;]*,\s*)?DROP\s+(?!CONSTRAINT\b|COLUMN\b|DEFAULT\b|NOT\b|EXPRESSION\b|IDENTITY\b)(?:IF\s+EXISTS\s+)?[\w\"]"),
     ("truncate-table", r"\bTRUNCATE\s+TABLE\b"),
-    ("truncate-bare", r"^\s*[\"']?TRUNCATE\s+[\"a-z]"),
+    ("truncate-bare", r"(?<![\w.])TRUNCATE\s+(?!ON\b|OR\b|TABLE\b)[\"a-z_]"),
     ("docker-prune-all", r"docker\s+system\s+prune\s+(?:-[a-z]+\s+)*-[a-z]*a"),
     ("docker-volume-rm", r"docker\s+volume\s+rm\b"),
     ("docker-volume-prune", r"docker\s+volume\s+prune\b"),
@@ -37,9 +46,37 @@ class Unclosed(Exception):
     pass
 
 
+def own_part(tail):
+    """Depth-0, outside-string text of a statement tail, cut at RETURNING."""
+    out, depth, i, n = [], 0, 0, len(tail)
+    while i < n:
+        c = tail[i]
+        if c == "'":
+            j = i + 1
+            while j < n:
+                if tail[j] == "'":
+                    if j + 1 < n and tail[j + 1] == "'": j += 2; continue
+                    break
+                j += 1
+            if j >= n: break   # stray quote (e.g. the end of an EXECUTE string): nothing after it is trusted
+            i = j + 1; continue
+        if c == "(": depth += 1
+        elif c == ")": depth = max(0, depth - 1)
+        elif depth == 0: out.append(c)
+        i += 1
+    txt = "".join(out)
+    m = re.search(r"\bRETURNING\b", txt, re.I)
+    return txt[:m.start()] if m else txt
+
+
+def delete_without_where(text):
+    """True if some DELETE FROM has no WHERE of its own (a WHERE in a CTE, a subquery or RETURNING does not count)."""
+    return any(not WHERE_RE.search(own_part(text[m.end():])) for m in DELETE_RE.finditer(text))
+
+
 def hits_in(text):
     found = [n for n, rx in PATTERNS if rx.search(text)]
-    if DELETE_RE.search(text) and not WHERE_RE.search(text):
+    if delete_without_where(text):
         found.append("delete-without-where")
     return found
 
@@ -121,7 +158,7 @@ def glob_rx(g):
         elif g[i] == "*": out += "[^/]*"; i += 1
         elif g[i] == "?": out += "[^/]"; i += 1
         else: out += re.escape(g[i]); i += 1
-    return re.compile("^" + out + "$")
+    return re.compile("^" + out + "$", re.I)
 
 
 def norm(s): return " ".join(s.split())
@@ -151,7 +188,17 @@ def main():
     if r.returncode: print("COULD NOT CHECK: git ls-files failed", file=sys.stderr); return 2
     files = sorted(f for f in r.stdout.decode("utf-8", "replace").split("\0") if f
                    and any(x.match(f) for x in inc) and not any(x.match(f) for x in exc)
-                   and os.path.isfile(os.path.join(repo, f)) and not os.path.islink(os.path.join(repo, f)))
+                   and (os.path.isfile(os.path.join(repo, f)) or os.path.islink(os.path.join(repo, f))))
+    real_repo = os.path.realpath(repo)
+    for f in files:
+        full = os.path.join(repo, f)
+        if os.path.islink(full):
+            target = os.path.realpath(full)
+            if not (target == real_repo or target.startswith(real_repo + os.sep)):
+                print(f"COULD NOT CHECK: {f} is a symlink pointing outside the repo", file=sys.stderr); return 2
+            if not os.path.isfile(target):
+                print(f"COULD NOT CHECK: {f} is a symlink to something that is not a regular file (directory or missing)", file=sys.stderr); return 2
+    print("limits: dynamic SQL built by concatenation and operations hidden behind other tools are not detected (see checks/destructive.py header)")
     print(f"scope: paths={cfg['paths']} exclude={[e['glob'] for e in cfg['exclude']]} files matched={len(files)}")
     if not files:
         print("COULD NOT CHECK: no file matches the configured paths (0 files scanned)", file=sys.stderr)
@@ -170,11 +217,18 @@ def main():
             for ln, ctext, only in comments:
                 for m in MARKER_RE.finditer(ctext): markers.setdefault(ln, []).append((bool(m.group(2)), only))
         else:
-            for ln, l in enumerate(text.split("\n"), 1):
-                for m in MARKER_RE.finditer(l):
-                    only = l.lstrip().startswith(("#", "//", "--"))
-                    markers.setdefault(ln, []).append((bool(m.group(2)), only))
-                if not l.lstrip().startswith("#"): items.append((ln, l))
+            lines = text.split("\n")
+            ln = 0
+            while ln < len(lines):
+                first, l = ln + 1, lines[ln]
+                for k in range(ln, len(lines)):    # physical lines of this logical line: markers, in # comments only
+                    h = lines[k].find("#")
+                    for m in (MARKER_RE.finditer(lines[k][h:]) if h >= 0 else ()):
+                        markers.setdefault(k + 1, []).append((bool(m.group(2)), lines[k].lstrip().startswith("#")))
+                    if not lines[k].rstrip().endswith("\\") or k + 1 >= len(lines): break
+                    l = l.rstrip()[:-1] + " " + lines[k + 1] if k == ln else l.rstrip()[:-1] + " " + lines[k + 1]
+                ln = k + 1
+                if not l.lstrip().startswith("#"): items.append((first, l))
         for ln, ms in markers.items():
             if any(not ok for ok, _ in ms): problems.append(f"{f}:{ln}: 'destructive-ok:' marker without a reason")
         for ln, s in items:
