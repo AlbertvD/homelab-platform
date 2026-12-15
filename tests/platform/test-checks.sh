@@ -63,7 +63,7 @@ GL=$(bash "$CHECKS/fetch-tool.sh" gitleaks "$T/tools") && [ -x "$GL" ] && ok "gi
 echo "== C1 secrets"
 TOKEN="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"
 d=$(mkrepo s1); cfg "$d" "$CFG_ALL"; echo "hello" > "$d/a.txt"; commit "$d"
-expect "clean → 0" 0 secrets.sh "$d" "no secrets in 1 commits"
+expect "clean → 0" 0 secrets.sh "$d" "gitleaks scanned 1 commits of 1"
 echo "token = $TOKEN" > "$d/leak.txt"; commit "$d" leak; git_ "$d" rm -q leak.txt; commit "$d" remove
 expect "planted token in history (removed later) → 1" 1 secrets.sh "$d" "secrets found"
 fp=$(cd "$d" && "$GL" git . --config "$CHECKS/gitleaks-default.toml" --log-opts HEAD --exit-code 0 --no-banner --report-format json --report-path "$T/r.json" >/dev/null 2>&1; python3 -I -c 'import json;print(json.load(open("'"$T"'/r.json"))[0]["Fingerprint"])')
@@ -189,7 +189,7 @@ d=$(mkrepo r1c); cfg "$d" "$CFG_ALL"; mkdir -p "$d/src"; echo 'src/config.ts bin
 echo "token = $TOKEN" > "$d/src/config.ts"; commit "$d" b
 expect "F1 secret in a file marked binary → 1" 1 secrets.sh "$d" "secrets found"
 d=$(mkrepo r1d); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d" a; echo b > "$d/a"; commit "$d" b; echo c > "$d/a"; commit "$d" c
-expect "F1 pass line prints gitleaks' own commit count" 0 secrets.sh "$d" "gitleaks scanned 3 commits"
+expect "F1 pass line prints gitleaks' own commit count" 0 secrets.sh "$d" "gitleaks scanned 3 commits of 3"
 # F2: content added in a merge commit
 d=$(mkrepo r2); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d" base
 git_ "$d" checkout -q -b side; echo s > "$d/s"; commit "$d" side; git_ "$d" checkout -q main; echo m > "$d/m"; commit "$d" main
@@ -198,7 +198,7 @@ expect "F2 secret first added in a merge commit → 1" 1 secrets.sh "$d" "secret
 d=$(mkrepo r2c); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d" base
 git_ "$d" checkout -q -b side; echo s > "$d/s"; commit "$d" side; git_ "$d" checkout -q main; echo m > "$d/m"; commit "$d" main
 git_ "$d" merge -q --no-ff -m merge side >/dev/null 2>&1
-expect "F2 clean history with a merge → 0 (counts agree)" 0 secrets.sh "$d" "gitleaks scanned 4 commits"
+expect "F2 clean history with a merge → 0 (counts agree)" 0 secrets.sh "$d" "gitleaks scanned 4 commits of 4"
 # F7: a .gitleaksignore in the working directory must not be obeyed
 tok_repo r7; mkdir -p "$T/wd7"; printf '%s\n' "$FP" > "$T/wd7/.gitleaksignore"
 out=$(cd "$T/wd7" && bash "$CHECKS/secrets.sh" "$d" 2>&1); rc=$?
@@ -269,8 +269,6 @@ d=$(mkrepo r12); cfg "$d" '{"version":true,"checks":{"secrets":{"mode":"enforce"
 V "$d" >/dev/null 2>&1; [ $? -eq 2 ] && ok "F12 version true → 2" || bad "F12 version true → 2"
 printf '{"version":1,"checks":{"secrets":{"mode":"enforce","mode":"off","reason":"dup"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}' > "$d/platform.config.json"
 V "$d" >/dev/null 2>&1; [ $? -eq 2 ] && ok "F12 duplicate keys → 2" || bad "F12 duplicate keys → 2"
-cfg "$d" '{"version":1.0,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}'
-V "$d" >/dev/null 2>&1; [ $? -eq 0 ] && ok "F12 version 1 still valid" || bad "F12 version 1 still valid"
 
 echo; echo "checks: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]

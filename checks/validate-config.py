@@ -35,12 +35,19 @@ def reasoned(v, where, key):
         out.append({key: e[key], "reason": e["reason"]})
     return out
 
+def no_dups(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d: raise ValueError(f"duplicate key '{k}'")
+        d[k] = v
+    return d
+
 def load(repo):
     path = os.path.join(repo, "platform.config.json")
     if not os.path.isfile(path):
         err("platform.config.json not found in the repo root"); return None
     try:
-        with open(path, encoding="utf-8") as f: return json.load(f)
+        with open(path, encoding="utf-8") as f: return json.load(f, object_pairs_hook=no_dups)
     except (ValueError, OSError) as e:
         err(f"platform.config.json is not valid JSON: {e}"); return None
 
@@ -48,7 +55,7 @@ def effective(cfg):
     res = {}
     if not isinstance(cfg, dict): err("config must be a JSON object"); return res
     for k in set(cfg) - {"version", "checks"}: err(f"unknown top-level key '{k}'")
-    if cfg.get("version") != 1: err("'version' must be 1")
+    if type(cfg.get("version")) is not int or cfg.get("version") != 1: err("'version' must be 1")
     checks = cfg.get("checks")
     if not isinstance(checks, dict): err("'checks' must be an object"); return res
     for k in set(checks) - set(CHECKS): err(f"unknown check '{k}' (known: {', '.join(sorted(CHECKS))})")
