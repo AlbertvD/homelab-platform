@@ -21,4 +21,4 @@ Nothing merges or deploys unless the platform workflows pass on the exact commit
 A small fix needs one agent. Risky work (access, secrets, deleting data, money, production) gets a design check first.
 
 ## Worktrees
-One per task, outside the repo: `scripts/worktree.sh new <repo-dir> <task>` (copy of the platform script). Never edit, stash, reset or switch branches in the main checkout.
+One per task, outside the repo: `scripts/worktree.sh new <repo-dir> <task>`, run from the platform repo at the pinned release. Never edit, stash, reset or switch branches in the main checkout.
