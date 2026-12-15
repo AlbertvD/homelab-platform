@@ -31,7 +31,7 @@ FETCHDIR="${CHECKS_TOOLS_DIR:-$TOOLDIR}"  # tests share one download dir; CI nev
 NODE=$(bash "$CHECKS_DIR/fetch-tool.sh" node "$FETCHDIR") || exit 2
 BUN=$(bash "$CHECKS_DIR/fetch-tool.sh" bun "$FETCHDIR") || exit 2
 mkdir -p "$TOOLDIR/bin"; ln -s "$NODE" "$TOOLDIR/bin/node"; ln -s "$BUN" "$TOOLDIR/bin/bun"; ln -s "$BUN" "$TOOLDIR/bin/bunx"
-run() { ( cd "$REPO" && env -i PATH="$TOOLDIR/bin:/usr/bin:/bin" HOME="$TOOLDIR/home" LANG=C CI=1 TMPDIR="$TOOLDIR" "$@" ); }
+run() { ( cd "$REPO" && env -i PATH="$TOOLDIR/bin:/usr/bin:/bin" HOME="$TOOLDIR/home" LANG=C CI=1 TMPDIR="$TOOLDIR" "$@" </dev/null ); }
 mkdir -p "$TOOLDIR/home"
 
 TRACKED=$(clean_env git -C "$REPO" ls-files -z | tr '\0' '\n' | grep -E '(^|/)node_modules(/|$)' | head -5 || true)
@@ -40,15 +40,19 @@ if [ -n "$TRACKED" ]; then check_fail "tracked node_modules in the repo:"; print
 find "$REPO" -name .git -prune -o -name node_modules -type d -prune -exec rm -rf {} + 2>/dev/null
 
 [ -f "$REPO/bun.lock" ] || [ -f "$REPO/bun.lockb" ] || check_stop "no bun.lock: C5 needs a frozen install"
-if ! run bun install --frozen-lockfile >"$TOOLDIR/install.log" 2>&1; then
+if ! run bun install --frozen-lockfile --ignore-scripts >"$TOOLDIR/install.log" 2>&1; then
   tail -15 "$TOOLDIR/install.log" >&2
   check_fail "bun install --frozen-lockfile failed"; check_fix "lockfile out of date: run bun install and commit bun.lock"; exit 1; fi
 echo "installed: bun $(run bun --version), node $(run node --version)"
 
+TSC="$REPO/node_modules/typescript/bin/tsc"
+[ -f "$TSC" ] || check_stop "typescript is not installed by the repo's lockfile (needed to typecheck)"
+echo "typescript $(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$REPO/node_modules/typescript/package.json") at $REPO/node_modules/typescript (from the repo's lockfile; install scripts are not run)"
+python3 -I "$CHECKS_DIR/build-projects.py" "$REPO" "$CFG_JSON" --nocheck || exit $?
+NC=$(clean_env git -C "$REPO" grep -lE '^[[:space:]]*//[[:space:]]*@ts-nocheck' -- '*.ts' '*.tsx' '*.mts' '*.cts' 2>/dev/null || true)
+echo "@ts-nocheck: $(printf '%s' "$NC" | grep -c .) file(s) skip typechecking (no policy yet)"; [ -z "$NC" ] || printf '%s\n' "$NC" | head -20 | sed 's/^/  /'
 while read -r kind path; do
   [ -n "$kind" ] || continue
-  TSC="$REPO/node_modules/typescript/bin/tsc"
-  [ -f "$TSC" ] || check_stop "typescript is not installed by the repo's lockfile (needed to typecheck $path)"
   if [ "$kind" = "tsc-b" ]; then args=(-b "$path"); else args=(-p "$path" --noEmit); fi
   if ! run node "$TSC" "${args[@]}" >"$TOOLDIR/tsc.log" 2>&1; then
     head -30 "$TOOLDIR/tsc.log" >&2; check_fail "typecheck failed: tsc ${args[*]}"; check_fix "fix the type errors above"; exit 1; fi
@@ -60,4 +64,6 @@ while IFS= read -r cmd; do
   n=$((n+1)); echo "run [$n]: $cmd"
   if ! run bash -c "$cmd"; then check_fail "command failed: $cmd"; check_fix "run it locally and fix it"; exit 1; fi
 done < <(python3 -I -c 'import json,sys;print("\n".join(json.loads(sys.argv[1])))' "$CMDS")
+TOTAL=$(python3 -I -c 'import json,sys;print(len(json.loads(sys.argv[1])))' "$CMDS")
+[ "$n" = "$TOTAL" ] || check_stop "ran $n of $TOTAL commands"
 check_pass "$n commands and $(printf '%s\n' "$PROJ" | grep -c .) projects ok in $(( $(date +%s) - START ))s (tests that test nothing: not checked until step 3a)"

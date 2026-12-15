@@ -17,12 +17,53 @@ def jsonc(s):
             while i < n and s[i] != "\n": i += 1
             continue
         elif s.startswith("/*", i):
-            i = s.find("*/", i) + 2 or n; continue
+            j = s.find("*/", i + 2)
+            if j < 0: raise ValueError("unclosed /* comment")
+            i = j + 2; continue
         else: out.append(c)
         i += 1
     return json.loads(re.sub(r",(\s*[}\]])", r"\1", "".join(out)))
 
 repo, cfg = sys.argv[1], json.loads(sys.argv[2])
+NOCHECK = "--nocheck" in sys.argv[3:]
+
+def resolve_extends(base, ext):
+    """Path of the config named by 'extends', or None (package extends are looked up in node_modules)."""
+    cands = [os.path.join(os.path.dirname(base), ext)] if ext.startswith((".", "/")) else \
+            [os.path.join(repo, "node_modules", ext)]
+    for c in cands:
+        for x in (c, c + ".json", os.path.join(c, "tsconfig.json")):
+            if os.path.isfile(x): return x
+    return None
+
+def nocheck_files(start):
+    """All configs reachable from start through extends and references; yield (path, noCheck-bool)."""
+    seen, todo, bad = set(), [start], []
+    while todo:
+        p = todo.pop()
+        if p in seen: continue
+        seen.add(p)
+        try: c = jsonc(open(p, encoding="utf-8").read())
+        except (ValueError, OSError) as e:
+            print(f"COULD NOT CHECK: {os.path.relpath(p, repo)} is not parseable: {e}", file=sys.stderr); sys.exit(2)
+        if isinstance(c.get("compilerOptions"), dict) and c["compilerOptions"].get("noCheck") is True: bad.append(p)
+        ex = c.get("extends", [])
+        for e in ([ex] if isinstance(ex, str) else ex):
+            r = resolve_extends(p, e) if isinstance(e, str) else None
+            if r: todo.append(r)
+        for ref in c.get("references", []) or []:
+            rp = os.path.normpath(os.path.join(os.path.dirname(p), ref.get("path", "") if isinstance(ref, dict) else ""))
+            if os.path.isdir(rp): rp = os.path.join(rp, "tsconfig.json")
+            if os.path.isfile(rp): todo.append(rp)
+    return bad
+
+if NOCHECK:
+    bad = []
+    for p in sorted(set(cfg["projects"])): bad += nocheck_files(os.path.join(repo, p))
+    if bad:
+        for b in sorted(set(bad)): print(f"FAIL: noCheck: true in {os.path.relpath(b, repo)} (a listed project, or a config it extends or references): typechecking is switched off", file=sys.stderr)
+        print("  fix: remove noCheck from that config", file=sys.stderr); sys.exit(1)
+    print("noCheck: none in listed projects, their extends or references"); sys.exit(0)
 found = []
 for d, dirs, files in os.walk(repo):
     dirs[:] = [x for x in dirs if x not in ("node_modules", ".git")]
