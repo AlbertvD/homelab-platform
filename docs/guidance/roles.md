@@ -1,6 +1,6 @@
 # Three roles
 
-Approved by the owner on 2026-12-14; rewritten on 2026-12-15 after steps 0 and 1 (rules that were never used merged or dropped, two gaps closed).
+Approved by the owner on 2026-12-14; rewritten and approved on 2026-12-15 after steps 0 and 1 (rules that were never used merged or dropped, two gaps closed; rules 5, 14 and 15 worded for any plan).
 How the roles pass work to each other: [handoff.md](handoff.md).
 
 ## Roles
