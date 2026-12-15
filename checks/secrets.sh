@@ -56,9 +56,15 @@ START=$(date +%s); rc=0
     --log-opts "-m HEAD" --exit-code 7 --no-banner --redact --report-format json --report-path "$OUT" >"$OUT.log" 2>&1 ) || rc=$?
 SECS=$(( $(date +%s) - START ))
 SCANNED=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT.log" | sed -n 's/.* \([0-9][0-9]*\) commits scanned.*/\1/p' | tail -1)
-# gitleaks counts only commits whose diff adds lines; count the same way from the attribute-free copy.
+# gitleaks counts a commit when its diff touches at least one file that still exists after it (a commit
+# that only deletes whole files is not counted); count the same way from the attribute-free copy.
 EXPECTED=$(clean_env env HOME="$TOOLDIR/home" git -C "$MIRROR" log -m -p --no-color --no-ext-diff --no-textconv --format='@@@%H' HEAD 2>/dev/null |
-  awk '/^@@@/ {c=$0; next} /^\+/ && !/^\+\+\+ (a\/|b\/|\/dev\/null)/ {if (!(c in s)) {s[c]=1; n++}} END {print n+0}')
+  python3 -I -c 'import sys,re
+seen=set(); cur=None
+for raw in sys.stdin.buffer:
+    if raw.startswith(b"@@@"): cur=raw[3:].strip(); continue
+    if raw.startswith(b"+++ b/") or (raw.startswith(b"Binary files ") and b" and b/" in raw): seen.add(cur)
+print(len(seen))' || echo "")
 case "$rc" in 0|7) [ "$SCANNED" = "$EXPECTED" ] || check_stop "gitleaks scanned ${SCANNED:-?} commits but $EXPECTED commits of the $COMMITS add content (a check that scanned less than it should)";; esac
 case "$rc" in
   0) check_pass "no secrets: gitleaks scanned $SCANNED commits of $COMMITS ($LISTED old cases listed, ${SECS}s)"; exit 0 ;;
