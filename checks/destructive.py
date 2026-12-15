@@ -10,9 +10,10 @@ Limits (not detected, by design of a text scan; the same list is printed on ever
   - a '#' inside a quoted string counts as the start of a comment when looking for markers
   - a double-quoted identifier named like a keyword (delete from t as "where") is not interpreted
   - ALTER TABLE on a quoted name containing a space is not matched by the column-drop pattern
-  - 'rm -rf -- /' (a bare -- before the path) is not matched SQL built by concatenation ('dr' || 'op table'),
-operations hidden behind another tool or a variable, a statement whose WHERE or marker sits in
-a place this scan does not look at, and anything outside the configured paths. Shell files are
+  - 'rm -rf -- /' (a bare -- before the path) is not matched
+  - SQL built by concatenation ('dr' || 'op table'), operations hidden behind another tool or a variable,
+    a statement whose WHERE or marker sits in a place this scan does not look at, and anything outside
+    the configured paths are not detected either. Shell files are
 checked per logical line (backslash continuations joined), so SQL spread over several lines
 inside a shell script can give false positives (use a marker or an old case).
 

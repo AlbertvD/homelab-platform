@@ -236,6 +236,64 @@ run_expect "control: honest commands that use bun and node by name -> 0" 0 "PASS
 echo "limits: commands run as the check's user, so a command can still make LATER C5 commands pass by other means (a background process, a changed HOME file, anything the user may write); isolation is per job, not per command"
 
 
+echo "== run.sh and --list (items g, 12, 13)"
+with_origin() {  # with_origin <repo> : bare origin, push main, set origin/HEAD
+  local d="$1" o="$1-origin.git"; rm -rf "$o"; git init -q --bare -b main "$o"; git -C "$d" remote add origin "$o"; git -C "$d" push -q origin main; git -C "$d" remote set-head origin main >/dev/null; git -C "$d" fetch -q; }
+CFG_BUILD='{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce","exclude":[{"glob":"fixtures/**","reason":"test fixtures"}]},"build":{"mode":"enforce","commands":["bun test","bun run build"],"projects":["tsconfig.json"]}}}'
+g=$(mkgate run1); main_tip=$(git_ "$g" rev-parse origin/main)
+R() { bash "$CHECKS/run.sh" "$@"; }
+out=$(R "$g" 2>&1); rc=$?
+{ [ $rc -eq 0 ] && printf '%s' "$out" | grep -q "policy $main_tip" && printf '%s' "$out" | grep -q '== secrets' && printf '%s' "$out" | grep -q '== destructive' && printf '%s' "$out" | grep -q 'off by policy'; } && ok "run.sh: clean repo -> 0, prints the policy sha and every check (build off by policy)" || { bad "run.sh clean (rc=$rc)"; printf '%s\n' "$out" | tail -12; }
+printf '%s' "$out" | grep -qi "origin last fetched" && ok "run.sh: says when origin was last fetched" || bad "run.sh: no fetch time"
+# order and exit contract
+printf '%s\n' "$out" | grep -n '^== ' | head -5 | tr '\n' ' ' | grep -qE 'secrets.*destructive.*build' && ok "run.sh: checks run in the gate's order (secrets, destructive, build)" || bad "run.sh: order"
+# a branch that turns secrets off and plants a token: still 1, and C1 ran
+git_ "$g" checkout -q -b feature; echo "token = $TOKEN" > "$g/leak.txt"; cfg "$g" "$CFG_SECRETS_OFF"; commit "$g" "feature: leak and off"
+out=$(R "$g" 2>&1); rc=$?
+{ [ $rc -eq 1 ] && printf '%s' "$out" | grep -q "secrets found"; } && ok "run.sh: the branch's own 'off' is ignored, token found -> 1" || { bad "run.sh feature branch (rc=$rc)"; printf '%s\n' "$out" | tail -8; }
+out=$(R "$g" --policy-ref HEAD 2>&1); rc=$?
+{ [ $rc -eq 0 ] && printf '%s' "$out" | grep -qE 'secrets +off'; } && ok "run.sh: --policy-ref HEAD takes the branch's own config (local override) -> 0" || { bad "run.sh --policy-ref (rc=$rc)"; printf '%s\n' "$out" | tail -6; }
+# dirty tree is reported, not checked
+git_ "$g" checkout -q main; echo "token = $TOKEN" > "$g/untracked.txt"
+out=$(R "$g" 2>&1); rc=$?
+{ [ $rc -eq 0 ] && printf '%s' "$out" | grep -qi "uncommitted or untracked changes are not checked"; } && ok "run.sh: uncommitted files are reported and not checked" || { bad "run.sh dirty tree (rc=$rc)"; printf '%s\n' "$out" | tail -4; }
+rm -f "$g/untracked.txt"
+[ "$(git_ "$g" worktree list | wc -l | tr -d ' ')" = 1 ] && ok "run.sh: leaves no temporary worktree behind" || bad "run.sh: worktree left behind: $(git_ "$g" worktree list)"
+# a tool that cannot be fetched is 2, not a skipped check
+grep -v '^gitleaks' "$CHECKS/tools.tsv" > "$T/notools.tsv"
+out=$(CHECKS_TOOLS_FILE="$T/notools.tsv" R "$g" 2>&1); rc=$?
+{ [ $rc -eq 2 ] && printf '%s' "$out" | grep -q "COULD NOT CHECK" && printf '%s' "$out" | grep -qE 'secrets +COULD NOT CHECK'; } && ok "run.sh: gitleaks missing locally -> that check is 'COULD NOT CHECK' and the exit is 2 (never skipped)" || { bad "run.sh missing tool (rc=$rc)"; printf '%s\n' "$out" | tail -8; }
+# a violation and a could-not-check together: 2 wins
+g2=$(mkgate run2); echo "drop table t;" > "$g2/supabase/migrations/2.sql"; commit "$g2" "destructive"
+out=$(CHECKS_TOOLS_FILE="$T/notools.tsv" R "$g2" 2>&1); rc=$?
+[ $rc -eq 2 ] && printf '%s' "$out" | grep -qE 'destructive +VIOLATION' && ok "run.sh: a violation next to a could-not-check -> 2, both listed" || { bad "run.sh mixed (rc=$rc)"; printf '%s\n' "$out" | tail -6; }
+run_expect "run.sh: not a repo -> 2" 2 "" R "$T/nonexistent"
+run_expect "run.sh: --block without --list -> 2" 2 "--list" R "$g" --block
+run_expect "run.sh: no origin/HEAD and no --policy-ref -> 2 (never a guess)" 2 "default branch" R "$(d=$(mkrepo noorig); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d"; echo "$d")"
+# --list: the same validator call the config job uses
+g3=$(mkgate run3); cfg "$g3" "$CFG_BUILD"; commit "$g3" "build on"; git_ "$g3" push -q origin main; git_ "$g3" fetch -q
+read -r _ pdir < <(bash "$CHECKS/policy.sh" "$g3" 2>/dev/null)
+R "$g3" --list >"$T/list.out" 2>/dev/null; rc=$?
+python3 -I "$CHECKS/validate-config.py" "$pdir" > "$T/validator.out"
+[ $rc -eq 0 ] && cmp -s "$T/list.out" "$T/validator.out" && ok "--list prints exactly what the validator (the config job's call) prints" || { bad "--list differs from the validator output"; diff "$T/list.out" "$T/validator.out" | head -5; }
+python3 -I "$CHECKS/validate-config.py" "$pdir" --github-output | sort > "$T/ghout.txt"
+grep '^run\.' "$T/list.out" | sed 's/^run\./run_/' | sort | cmp -s - "$T/ghout.txt" && ok "--list and the config job's --github-output name the same checks" || { bad "check set differs between --list and --github-output"; cat "$T/ghout.txt"; }
+printf '%s' "$(cat "$T/list.out")" | grep -q 'bun test' && printf '%s' "$(cat "$T/list.out")" | grep -q 'bun run build' && ok "--list shows the C5 commands in order" || bad "--list lacks the commands"
+grep -n 'bun test\|bun run build' "$T/list.out" | head -1 | grep -q 'bun test","bun run build"\|bun test.*bun run build' && ok "--list keeps the command order" || bad "--list command order"
+# the policy is main's even when the branch changed the commands
+git_ "$g3" checkout -q -b feature; python3 -I -c 'import json,sys;p=sys.argv[1]+"/platform.config.json";c=json.load(open(p));c["checks"]["build"]["commands"]=["true"];json.dump(c,open(p,"w"))' "$g3"; commit "$g3" "branch weakens commands"
+R "$g3" --list 2>/dev/null | grep -q 'bun test' && ok "--list shows main's commands, not the branch's" || bad "--list used the branch config"
+out=$(R "$g3" --list --block 2>&1); rc=$?
+{ [ $rc -eq 0 ] && printf '%s' "$out" | grep -qi 'already enforced' && printf '%s' "$out" | grep -q 'bun test' && printf '%s' "$out" | grep -q 'bun run build' && printf '%s' "$out" | grep -q 'fixtures/\*\*' && printf '%s' "$out" | grep -qE '[0-9a-f]{40}'; } && ok "--list --block: a markdown 'already enforced' block with commands, excludes and the policy sha" || { bad "--block (rc=$rc)"; printf '%s\n' "$out" | head -14; }
+cfg "$g3" "$CFG_ALL"; commit "$g3" "x"; git_ "$g3" checkout -q main
+# C5 runs in a throwaway worktree: the given directory keeps its node_modules and is not reinstalled
+d=$(mkrepo run5); printf 'node_modules\n' > "$d/.gitignore"; bunlock "$d"; printf '{"compilerOptions":{"strict":true,"noEmit":true},"include":["src"]}\n' > "$d/tsconfig.json"; mkdir -p "$d/src"; echo 'export const a: number = 1;' > "$d/src/a.ts"
+mkdir -p "$d/supabase/migrations"; echo "select 1;" > "$d/supabase/migrations/1.sql"
+cfgbn "$d" "true"; commit "$d" "ts project"; with_origin "$d"
+mkdir -p "$d/node_modules/keepme"; echo mine > "$d/node_modules/keepme/f"
+out=$(R "$d" 2>&1); rc=$?
+{ [ $rc -eq 0 ] && printf '%s' "$out" | grep -q "PASS: 1 commands" && [ -f "$d/node_modules/keepme/f" ]; } && ok "run.sh: C5 ran in a temp worktree; the given dir's node_modules is untouched" || { bad "run.sh C5 (rc=$rc)"; printf '%s\n' "$out" | tail -8; }
+
 echo "== update-tools.sh (item h)"
 # A stand-in for curl that serves checksum files from a directory by URL basename and fails for anything else.
 UT="$T/ut"; mkdir -p "$UT/srv"; cat > "$UT/curl" <<'STUB'
@@ -280,6 +338,11 @@ mkdir -p "$UT/srv-node"; cp "$UT/srv/SHASUMS256.txt" "$UT/srv-node/"
 NODE_STUB="$UT/curl-node"; sed 's|f="$UT_SRV/$(basename "$url")"|f="$UT_SRV/$(basename "$url")"; case "$url" in */v9.9.9/SHASUMS256.txt) f="$UT_SRV/SHASUMS256.txt";; esac|' "$UT/curl" > "$NODE_STUB"; chmod +x "$NODE_STUB"
 mktools; out=$(CHECKS_TOOLS_FILE="$UT/tools.tsv" UPDATE_TOOLS_CURL="$NODE_STUB" UPDATE_TOOLS_TEST_CMD=true bash "$CHECKS/update-tools.sh" node 9.9.9 2>&1); rc=$?
 { [ $rc -eq 0 ] && awk -F'\t' '$1=="node" && $2=="9.9.9" && $4 ~ /node-v9\.9\.9-linux-x64\.tar\.gz$/ && $6=="node-v9.9.9-linux-x64/bin/node"' "$UT/tools.tsv" | grep -q .; } && ok "update node: .tar.gz asset and the path inside it" || { bad "update node (rc=$rc)"; echo "$out" | tail -4; }
+
+echo "== header nits (item 11)"
+head -20 "$CHECKS/secrets.sh" | grep -q '^# Limits' && head -20 "$CHECKS/secrets.sh" | grep -qi 'binary' && ok "secrets.sh header has a Limits note (binary content is not scanned)" || bad "secrets.sh header lacks a Limits note"
+grep -q 'is not matched SQL built' "$CHECKS/destructive.py" && bad "destructive.py header still has the run-together sentence" || ok "destructive.py header: the 'rm -rf --' limit and the concatenation limit are separate sentences"
+head -25 "$CHECKS/destructive.py" | grep -q "'rm -rf -- /' (a bare -- before the path) is not matched" && head -25 "$CHECKS/destructive.py" | grep -qi 'SQL built by concatenation' && ok "destructive.py header still names both limits" || bad "destructive.py header lost a limit"
 
 echo "== tools (item 8)"
 awk -F'\t' '$1=="node"{print $4}' "$CHECKS/tools.tsv" | grep -q . && ! awk -F'\t' '$1=="node"{print $4}' "$CHECKS/tools.tsv" | grep -q '\.tar\.xz$' && ok "node is fetched as .tar.gz (no xz needed on the runner image)" || bad "node rows still use .tar.xz"

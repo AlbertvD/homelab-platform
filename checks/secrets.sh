@@ -3,6 +3,15 @@
 # Usage: checks/secrets.sh <repo-dir> [--policy-dir <dir>]. Exit 0 passed, 1 violation, 2 could not check.
 # Old cases: the policy's .gitleaksignore (the repo's own, unless the gate gives --policy-dir); every
 # fingerprint needs a '# reason' line directly above. Allowlist: checks.secrets.allow in the policy config.
+#
+# Limits (stated, printed on every run as 'limits:'):
+#   - content git treats as binary (a NUL byte, UTF-16 text) is not scanned by gitleaks, and a commit that also
+#     changes a text file still counts as scanned;
+#   - content inside compressed or committed git objects (a committed .git directory, archives) is not scanned;
+#   - a secret whose shape no rule knows (gitleaks' defaults plus the platform rules in gitleaks-default.toml) is
+#     not found; a 're_' key made only of letters is read as an identifier (see that file);
+#   - a fingerprint or allowlist commit id names a commit: after a squash or rebase merge the id changes and the
+#     entry has to be listed again on the default branch (docs/gate.md).
 set -u
 source "$(dirname "$0")/lib/common.sh"
 need_repo "$@"
