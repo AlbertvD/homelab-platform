@@ -20,3 +20,4 @@ test-platform: ## Run self-tests for eval scripts and workflows
 	@python3 tests/platform/test-decide.py
 	@bash tests/platform/test-gate-ci.sh
 	@python3 tests/platform/test-gate-workflow.py
+	@bash tests/platform/test-worktree.sh
