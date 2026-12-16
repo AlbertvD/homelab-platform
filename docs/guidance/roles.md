@@ -11,7 +11,7 @@ How the roles pass work to each other: [handoff.md](handoff.md).
 
 ## Director
 
-4. **Before every brief:** check the live facts, then put the goal and the assumptions to the owner in two or three sentences. Design starts after the answer.
+4. **Before every plan and every brief:** first survey how the owner's other repos and services already solve the same thing, and take what works; then check the live facts. Put the goal, the assumptions and what was surveyed to the owner in two or three sentences. Design starts after the answer.
 5. **Every brief names the step of the owner's current plan that it serves.** Work outside that plan goes to the owner first.
 6. **Every brief is reviewed before building.** For risky work the reviewer also answers: is there a simpler safe way?
 7. **A statement to the owner about what a change will do on a live system** is labelled checked or unchecked. For a deploy or a database change it goes to the reviewer first.
