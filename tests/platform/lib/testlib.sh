@@ -2,6 +2,9 @@
 # Helpers shared by the check self-tests. Sourced; sets T (temp dir), counters and CHECKS.
 # R11: strip git variables and anything secret-looking from the test environment.
 for v in $(env | cut -d= -f1 | grep -E '^GIT_|TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL' || true); do unset "$v"; done
+# v8.4: a test run inside GitHub Actions inherits GITHUB_* and CI; cases meant as local runs would take the CI path.
+# Start clean; a case that needs CI sets these itself (env GITHUB_ACTIONS=true ...).
+for v in $(env | cut -d= -f1 | grep -E '^GITHUB_|^CI$|^RUNNER_' || true); do unset "$v"; done
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0; FAILN=0

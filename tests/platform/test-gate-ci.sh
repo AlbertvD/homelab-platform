@@ -10,7 +10,7 @@ CHECKS="${CHECKS_UNDER_TEST:-$ROOT/checks}"
 source "$HERE/lib/testlib.sh"
 export CHECKS_TOOLS_DIR="$T/tools"
 bash "$CHECKS/fetch-tool.sh" gitleaks "$T/tools" >/dev/null || { echo "cannot fetch gitleaks"; exit 2; }
-TOKEN="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"
+TOKEN="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 36)"
 dflt='"repository":{"default_branch":"main"}'
 event() { printf '%s\n' "$2" > "$1"; }
 

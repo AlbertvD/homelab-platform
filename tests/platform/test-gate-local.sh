@@ -9,7 +9,7 @@ CHECKS="${CHECKS_UNDER_TEST:-$ROOT/checks}"
 source "$HERE/lib/testlib.sh"
 export CHECKS_TOOLS_DIR="$T/tools"
 GL=$(bash "$CHECKS/fetch-tool.sh" gitleaks "$T/tools") || { echo "cannot fetch gitleaks"; exit 2; }
-TOKEN="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"
+TOKEN="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 36)"
 
 # ---- fixture: a bare origin with main, a clone with origin/HEAD set -----------------------------------
 mkgate() {  # mkgate <name> -> clone at $T/<name>, origin $T/<name>-origin.git; main has CFG_ALL and one clean file
@@ -93,7 +93,7 @@ run_expect "policy dir without config -> 2" 2 "platform.config.json" bash "$CHEC
 
 
 echo "== C1 allowlist from the policy config (item c, l)"
-rand() { LC_ALL=C tr -dc "$2" </dev/urandom | head -c "$1"; }
+rand() { LC_ALL=C tr -dc "$2" </dev/urandom 2>/dev/null | head -c "$1"; }
 cfg_allow() {  # cfg_allow '<allow-json-array with @C1@ @C2@ @H@ @HU@ @G@ placeholders>' -> config JSON text
   local a="$1"; a="${a//@C1@/${C1:-}}"; a="${a//@C2@/${C2:-}}"; a="${a//@H@/$H40}"; a="${a//@HU@/$H40U}"; a="${a//@G@/$GGG}"
   printf '{"version":1,"checks":{"secrets":{"mode":"enforce","allow":%s},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}' "$a"; }
@@ -392,6 +392,12 @@ RULE_FIXT resend-underscore platform-resend-api-key "x = \"re""_$(rand 4 '0-9')_
 RULE_FIXT resend-underscore-2 platform-resend-api-key "x = \"re""_$(rand 2 'A-Za-z')_$(rand 2 '0-9')$(rand 22 'A-Za-z')\""
 RULE_FIXT resend-underscore-identifier NONE "const x = re_compute_everything_again_and_again;"
 RULE_FIXT resend-underscore-inside-word NONE "x = \"are""_$(rand 4 '0-9')_$(rand 26 'A-Za-z')\""
+
+# (v8.4) the test environment is clean of CI variables, whatever the caller exported
+LEAK=(GITHUB_ACTIONS=true CI=true GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH=/nonexistent GITHUB_OUTPUT=/nonexistent/o GITHUB_STEP_SUMMARY=/nonexistent/s GITHUB_REPOSITORY=x/y)
+run_expect "v8.4: testlib.sh drops every GITHUB_* and CI variable" 0 "^clean$" env "${LEAK[@]}" bash -c 'source "$1"; [ -z "$(env | grep -E "^(GITHUB_|CI=)")" ] && echo clean' _ "$HERE/lib/testlib.sh"
+g=$(mkgate v84)
+run_expect "v8.4: with the CI variables exported, a local run still gets the local result" 0 "policy:" env "${LEAK[@]}" bash -c 'source "$1"; bash "$2/policy.sh" "$3"' _ "$HERE/lib/testlib.sh" "$CHECKS" "$g"
 
 echo "== header nits (item 11)"
 head -20 "$CHECKS/secrets.sh" | grep -q '^# Limits' && head -20 "$CHECKS/secrets.sh" | grep -qi 'binary' && ok "secrets.sh header has a Limits note (binary content is not scanned)" || bad "secrets.sh header lacks a Limits note"

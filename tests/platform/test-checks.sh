@@ -61,7 +61,7 @@ bash "$CHECKS/fetch-tool.sh" nosuchtool "$T/x" >/dev/null 2>&1; [ $? -eq 2 ] && 
 GL=$(bash "$CHECKS/fetch-tool.sh" gitleaks "$T/tools") && [ -x "$GL" ] && ok "gitleaks fetched and verified" || bad "gitleaks fetch"
 
 echo "== C1 secrets"
-TOKEN="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"
+TOKEN="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 36)"
 d=$(mkrepo s1); cfg "$d" "$CFG_ALL"; echo "hello" > "$d/a.txt"; commit "$d"
 expect "clean → 0" 0 secrets.sh "$d" "gitleaks scanned 1 commits of 1"
 echo "token = $TOKEN" > "$d/leak.txt"; commit "$d" leak; git_ "$d" rm -q leak.txt; commit "$d" remove
