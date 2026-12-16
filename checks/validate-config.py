@@ -16,7 +16,7 @@ DEFAULT_PATHS = ["supabase/migrations/**", "**/*.sql", "**/*.sh", "scripts/**", 
 CHECKS = {
     "secrets": {"mode", "reason", "allow"},
     "destructive": {"mode", "reason", "paths", "exclude"},
-    "build": {"mode", "reason", "commands", "projects", "not_projects", "node", "bun"},
+    "build": {"mode", "reason", "commands", "projects", "not_projects", "node", "bun", "tests"},
 }
 errors = []
 def err(m): errors.append(m)
@@ -112,6 +112,16 @@ def effective(cfg):
             for t in ("node", "bun"):
                 if t in c and not nonempty_str(c[t]): err(f"{w}.{t} must be a non-empty string")
                 elif t in c: out[t] = c[t]
+            if "tests" in c:
+                t = c["tests"]
+                if not isinstance(t, dict) or set(t) - {"runner", "reason", "config"}:
+                    err(f"{w}.tests must be an object with only 'runner', 'reason' and 'config'")
+                elif not nonempty_str(t.get("runner")): err(f"{w}.tests.runner must be a non-empty string ('vitest', or 'none' with a reason)")
+                elif t["runner"] == "none" and not nonempty_str(t.get("reason")): err(f"{w}.tests: runner 'none' needs a non-empty 'reason'")
+                elif "reason" in t and not nonempty_str(t["reason"]): err(f"{w}.tests.reason must be non-empty if given")
+                elif "config" in t and (not nonempty_str(t["config"]) or t["config"].startswith("-") or t["config"].startswith("/") or ".." in t["config"].split("/")):
+                    err(f"{w}.tests.config must be a path inside the repo (no leading '-' or '/', no '..')")
+                else: out["tests"] = {k: t[k] for k in ("runner", "reason", "config") if k in t}
         res[name] = out
     return res
 

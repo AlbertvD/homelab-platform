@@ -97,7 +97,7 @@ push run.
   "checks": {
     "secrets":     { "mode": "enforce", "allow": [] },
     "destructive": { "mode": "enforce", "paths": ["supabase/migrations/**", "**/*.sql"], "exclude": [{ "glob": "fixtures/**", "reason": "test data" }] },
-    "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun test"], "projects": [], "not_projects": [] }
+    "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun run test"], "projects": [], "not_projects": [], "tests": { "runner": "vitest" } }
   }
 }
 ```
@@ -164,8 +164,19 @@ These are not closed; the gate says so on every run or here.
 - **C5.** The commands run as the same user as the check, so a command can make **later** C5 commands pass (a
   background process, files the next command trusts, system tools that user may write). Where that user has sudo
   (ubuntu-latest) or is root, a command can make the **whole C5 job** pass. Isolation is per job, not per
-  command. Tools (node, bun, gitleaks) are fetched with pinned checksums and re-verified between commands. "Tests that
-  test nothing" is not checked yet.
+  command. Tools (node, bun, gitleaks) are fetched with pinned checksums and re-verified between commands.
+  **Tests that test nothing:** with `checks.build.tests = {"runner": "vitest"}` (read from the default branch) C5
+  runs the repo's vitest itself with its own flags and reporter, before the configured commands: no test run, or a
+  test without an assertion, or a passed `test.fails`, is red. The result is a per-run exit code from a reporter the
+  check writes and verifies; vitest exit 0 means the reporter did not run (could not check). Code that runs inside
+  vitest (a config plugin, a `globalSetup`) can still change any result: the target is mistakes and config changes,
+  not a hostile branch. The reporter forces the assertion rule on every vitest project (`test.projects` included);
+  a test API it does not recognise is could not check (2). "A test without an assertion" means without an
+  `expect()` call: `expect(x)` with no matcher counts. In `test.concurrent` tests the global `expect` shares one
+  counter, so a zero-assertion concurrent test can pass on another test's count (use the context `expect`; not
+  closable from the reporter). Not checked: whether tests catch breaks, or a branch narrowing `include` to one trivial
+  test. `tests` is optional for now (missing: "tests: not configured"); `{"runner": "none", "reason": "..."}`
+  opts out explicitly. Other runners: could not check (2).
 - **Runners.** `master-docker` is not a gate runner. The checks need python3, git, curl, tar, awk, sed, grep, mktemp,
   readlink and sha256sum or shasum on the runner image; the first step of every job fails with exit 2 naming what is
   missing. Git 2.31 or later is needed for local runs of `policy.sh`.

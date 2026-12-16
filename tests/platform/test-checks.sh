@@ -177,6 +177,89 @@ printf '{"compilerOptions":{"strict":true,"composite":true,"noEmit":false,"outDi
 cfgb "$d" '["true"]' '["tsconfig.json"]' '[{"path":"tsconfig.app.json","reason":"covered through references"}]'; commit "$d"
 expect "solution tsconfig with references: error in referenced project → 1 (plain --noEmit would pass)" 1 build.sh "$d" "tsc -b"
 
+echo "== C5 tests that test nothing (T17)"
+# vitest fixtures: exact vitest 3.2.4 (the lowest tested), node environment. Installed through the shared bun cache.
+newv() {  # newv <name> -> repo with typescript + vitest, one passing test file src/a.test.ts
+  d=$(mkrepo "$1"); printf 'node_modules\n' > "$d/.gitignore"
+  printf '{"name":"fx","private":true,"devDependencies":{"typescript":"5.6.3","vitest":"3.2.4"}}\n' > "$d/package.json"
+  ( cd "$d" && env -i PATH="$(dirname "$(bash "$CHECKS/fetch-tool.sh" bun "$T/tools")"):/usr/bin:/bin" HOME="$T/bunhome" bun install >/dev/null 2>&1 )
+  printf '{"compilerOptions":{"strict":true,"noEmit":true,"skipLibCheck":true,"target":"ES2022","module":"ESNext","moduleResolution":"bundler"},"include":["src"]}\n' > "$d/tsconfig.json"
+  mkdir -p "$d/src"; echo 'export const a: number = 1;' > "$d/src/a.ts"
+  printf "import {test, expect} from 'vitest';\nimport {a} from './a';\ntest('a is 1', () => { expect(a).toBe(1); });\n" > "$d/src/a.test.ts"
+}
+cfgt() {  # cfgt <repo> <tests-json or ""> : build enforce, tests key in the policy
+  local t=""; [ -z "$2" ] || t=",\"tests\":$2"
+  cfg "$1" "{\"version\":1,\"checks\":{\"secrets\":{\"mode\":\"enforce\"},\"destructive\":{\"mode\":\"enforce\"},\"build\":{\"mode\":\"enforce\",\"commands\":[\"true\"],\"projects\":[\"tsconfig.json\"]$t}}}"
+}
+VT='{"runner":"vitest"}'
+newv t0; cfgt "$d" "$VT"; commit "$d"
+expect "T17 one test with one real expect → 0, PASS line says none empty / none without an assertion" 0 build.sh "$d" "PASS.*none empty, none without an assertion.*not checked: whether tests catch breaks"
+newv t1; printf "import {test} from 'vitest';\ntest('x', () => { 1 + 1; });\n" > "$d/src/b.test.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 a test with no assertion → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv t2; printf "import {test, expect} from 'vitest';\ntest('x', () => { expect.assertions(0); });\n" > "$d/src/a.test.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 expect.assertions(0) only → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv t3; printf "import {test, expect} from 'vitest';\ntest.skip('x', () => { expect(1).toBe(1); });\ntest.todo('y');\n" > "$d/src/a.test.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 every test skipped or todo → 1" 1 build.sh "$d" "no test passed"
+newv t4; rm "$d/src/a.test.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 no test files → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv t5; printf "import {test, expect} from 'vitest';\ntest.only('x', () => { expect(1).toBe(1); });\n" > "$d/src/a.test.ts"
+printf "import {defineConfig} from 'vitest/config';\nexport default defineConfig({test:{allowOnly:true}});\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 .only with allowOnly: true in the repo's config → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv t6; printf "import {test} from 'vitest';\ntest('x', () => {});\n" > "$d/src/a.test.ts"
+printf "import {defineConfig} from 'vitest/config';\nexport default defineConfig({test:{passWithNoTests:true,expect:{requireAssertions:false}}});\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 repo config requireAssertions:false + passWithNoTests, no assertion → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv t6b; rm "$d/src/a.test.ts"
+printf "import {defineConfig} from 'vitest/config';\nexport default defineConfig({test:{passWithNoTests:true}});\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 repo config passWithNoTests, no test files → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv t7; printf "import {test} from 'vitest';\ntest.fails('x', () => {});\ntest('y', async () => { const {expect} = await import('vitest'); expect(1).toBe(1); });\n" > "$d/src/a.test.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 test.fails with no assertion → 1" 1 build.sh "$d" "test.fails"
+newv t8; printf "process.exit(0);\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 process.exit(0) in vitest.config.ts (reporter never runs) → 2" 2 build.sh "$d" "reporter did not report"
+newv t9; cfgt "$d" '{"runner":"jest"}'; commit "$d"
+expect "T17 runner jest → 2" 2 build.sh "$d" "runner .jest. is not supported"
+newb t10; cfgt "$d" "$VT"; commit "$d"
+expect "T17 vitest absent from the lockfile → 2" 2 build.sh "$d" "vitest is not installed"
+newv t11; cfgt "$d" '{"runner":"none","reason":"no tests yet"}'; commit "$d"
+expect "T17 runner none with reason → 0, PASS line says why" 0 build.sh "$d" "tests: not checked, runner none: no tests yet"
+newv t12; cfgt "$d" '{"runner":"none"}'; commit "$d"
+expect "T17 runner none without a reason → 2" 2 build.sh "$d" "reason"
+newv t13; cfgt "$d" ""; commit "$d"
+expect "T17 tests key missing → 0, PASS line says not configured" 0 build.sh "$d" "tests: not configured"
+newv t14; printf "import {test} from 'vitest';\ntest('x', () => {});\n" > "$d/src/b.test.ts"; cfgt "$d" ""; commit "$d"
+cp "$d/platform.config.json" "$T/t14.base.json"; mkdir -p "$T/t14pol"; cp "$T/t14.base.json" "$T/t14pol/platform.config.json"
+python3 -I -c 'import json,sys;p=sys.argv[1]+"/platform.config.json";c=json.load(open(p));c["checks"]["build"]["tests"]={"runner":"none","reason":"branch opt-out"};json.dump(c,open(p,"w"))' "$d"; commit "$d"
+out=$(bash "$CHECKS/build.sh" "$d" --policy-dir "$T/t14pol" 2>&1); rc=$?
+[ $rc -eq 0 ] && printf '%s' "$out" | grep -q "tests: not configured" && ok "T17 tests key only on the branch, not in the policy dir → not configured (branch cannot opt out or in)" || { bad "T17 policy-dir tests key (rc=$rc)"; printf '%s\n' "$out" | tail -4; }
+newv t15; printf "import {test, expect} from 'vitest';\ntest('x', () => { expect(1).toBe(1); });\n" > "$d/src/a.test.ts"
+python3 -I -c 'import json,sys;p=sys.argv[1]+"/package.json";c=json.load(open(p));c["scripts"]={"test":"vitest run --passWithNoTests"};json.dump(c,open(p,"w"))' "$d"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 the repo's own passWithNoTests script is not what runs: check-owned run → 0" 0 build.sh "$d" "run tests: vitest run --expect.requireAssertions --passWithNoTests=false"
+# the reporter file is verified like the tools: change it after it is written, via a typecheck-time tsconfig hook is not possible,
+# so test verify_tools' reporter rule through a stub that rewrites the file when node (the first tool use) is called.
+newv t16; cfgt "$d" "$VT"; commit "$d"
+stub="$T/t16stub"; mkdir -p "$stub"; cp "$CHECKS/build.sh" "$stub/build.sh"; cp -R "$CHECKS/lib" "$stub/lib"
+for f in "$CHECKS"/*.py "$CHECKS"/*.sh "$CHECKS/tools.tsv"; do [ -e "$stub/$(basename "$f")" ] || cp "$f" "$stub/"; done
+perl -0pi -e 's/(    verify_tools\n    run node "\$VITEST_JS")/    echo tampered >> "\$TOOLDIR\/c5\/reporter.mjs"\n$1/' "$stub/build.sh"; grep -q tampered "$stub/build.sh" || bad "T17 stub edit did not apply"
+out=$(bash "$stub/build.sh" "$d" 2>&1); rc=$?
+[ $rc -eq 2 ] && printf '%s' "$out" | grep -q "reporter changed during the run" && ok "T17 reporter file changed before the run → 2" || { bad "T17 reporter tamper (rc=$rc)"; printf '%s\n' "$out" | tail -4; }
+
+echo "== C5 fix round (T17 v1.2): projects, reporter API"
+ZT="import {test} from 'vitest';\ntest('x', () => { 1 + 1; });\n"
+newv p1; printf "$ZT" > "$d/src/b.test.ts"
+printf "import {defineConfig} from 'vitest/config';\nexport default defineConfig({test:{projects:[{test:{name:'app'}}]}});\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 test.projects, plain project, zero-assertion test → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv p2; printf "$ZT" > "$d/src/b.test.ts"
+printf "import {defineConfig} from 'vitest/config';\nexport default defineConfig({test:{projects:[{test:{name:'app',expect:{requireAssertions:false}}}]}});\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 test.projects, project requireAssertions:false, zero-assertion test → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv p3; printf "$ZT" > "$d/src/b.test.ts"
+printf "import {defineConfig} from 'vitest/config';\nexport default defineConfig({test:{expect:{requireAssertions:false},projects:[{extends:true,test:{name:'app'}}]}});\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 test.projects extends:true, root requireAssertions:false, zero-assertion test → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv p4; cfgt "$d" "$VT"; commit "$d"
+stub="$T/p4stub"; mkdir -p "$stub"; cp "$CHECKS/build.sh" "$stub/build.sh"; cp -R "$CHECKS/lib" "$stub/lib"
+for f in "$CHECKS"/*.py "$CHECKS"/*.sh "$CHECKS/tools.tsv"; do [ -e "$stub/$(basename "$f")" ] || cp "$f" "$stub/"; done
+perl -0pi -e "s/typeof t\.options\.mode !== 'string'/true/" "$stub/build.sh"; grep -q "if (!t.options || true)" "$stub/build.sh" || bad "T17 p4 stub edit did not apply"
+out=$(bash "$stub/build.sh" "$d" 2>&1); rc=$?
+[ $rc -eq 2 ] && printf '%s' "$out" | grep -q "reporter API not recognised" && ok "T17 test object without options.mode → 2 (reporter API not recognised)" || { bad "T17 reporter API guard (rc=$rc)"; printf '%s\n' "$out" | tail -4; }
+
 echo "== round 2: false greens from the fresh review (each was a probe; written before the fixes)"
 tok_repo() {  # tok_repo <name> -> repo with a committed token (and the fingerprint in $FP)
   d=$(mkrepo "$1"); cfg "$d" "$CFG_ALL"; echo "token = $TOKEN" > "$d/leak.txt"; mkdir -p "$d/src"; commit "$d" leak
