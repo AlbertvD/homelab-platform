@@ -33,6 +33,13 @@ jobs:
       - run: echo "build and push the image here"
 ```
 
+**Start with the policy, then the workflow.** The gate reads the policy from the default branch (see "Which policy
+applies"), so a pull request that adds `platform.config.json` is judged by a base that has none and cannot go green.
+Open and merge a first pull request with only the policy files (`platform.config.json`, and if the first local run
+needs them `.gitleaksignore` and `platform-old-cases/`; try them with `checks/run.sh <repo> --policy-ref <branch>`).
+Cut the second pull request, with the workflow, from the default branch **after** that merge: a re-run of a pull
+request run keeps its old base commit and stays red, only a new push picks up the merged policy.
+
 Rules for the caller side (they are what makes "only a commit that passed can deploy" true):
 
 - Triggers are `push` and `pull_request` only, never `pull_request_target`: there `policy.sh` takes the base sha and checkout takes the base, so a green run says nothing about the PR's code, and `github.ref` is main.
