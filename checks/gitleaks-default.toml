@@ -1,0 +1,45 @@
+# The only gitleaks config the gate uses: gitleaks' own default rules plus the platform's extra rules below.
+# A .gitleaks.toml in the checked repo is never read. Allowlist entries from the policy config
+# (checks.secrets.allow) are appended by checks/gl-config.py.
+[extend]
+useDefault = true
+
+# Key shapes that gitleaks' defaults miss (owner decision D4). Each has a found fixture and a near-miss
+# fixture in tests/platform/test-gate-local.sh.
+
+[[rules]]
+id = "platform-stripe-webhook-secret"
+description = "Stripe webhook signing secret"
+regex = '''whsec_[A-Za-z0-9]{10,}'''
+keywords = ["whsec_"]
+
+[[rules]]
+id = "platform-supabase-secret-key"
+description = "Supabase secret API key"
+regex = '''sb_secret_[A-Za-z0-9_-]{10,}'''
+keywords = ["sb_secret_"]
+
+[[rules]]
+id = "platform-supabase-access-token"
+description = "Supabase personal access token"
+regex = '''sbp_[A-Za-z0-9]{20,}'''
+keywords = ["sbp_"]
+
+[[rules]]
+id = "platform-resend-api-key"
+description = "Resend API key"
+# Not preceded by a letter, digit or underscore, so 'are_...' does not match. An entropy threshold cannot
+# tell a camelCase identifier (re_computeEverythingAgain, 4.05 bits) from a random key (about 4.0), so a match
+# that is only letters is dropped below: a key with no digit at all (letters and '_' only) is treated as an identifier (stated limit).
+regex = '''(?:^|[^A-Za-z0-9_])(re_[A-Za-z0-9_]{20,})'''
+secretGroup = 1
+keywords = ["re_"]
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['''^re_[A-Za-z_]+$''']
+
+[[rules]]
+id = "platform-database-url-password"
+description = "Database connection URL with a password"
+regex = '''postgres(?:ql)?://[^:/@[:space:]]+:[^@[:space:]$<{][^@[:space:]]{7,}@'''
+keywords = ["postgres://", "postgresql://"]

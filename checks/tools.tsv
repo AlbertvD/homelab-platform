@@ -1,0 +1,7 @@
+# name	version	platform	url	sha256	path-inside-archive
+gitleaks	8.30.1	linux-x64	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz	551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb	gitleaks
+gitleaks	8.30.1	darwin-arm64	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz	b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5	gitleaks
+node	24.14.0	linux-x64	https://nodejs.org/dist/v24.14.0/node-v24.14.0-linux-x64.tar.gz	dbf5b8665dec15e59e6359a517fefb47b23fdb9152d8def975b9bca3dfc6d355	node-v24.14.0-linux-x64/bin/node
+node	24.14.0	darwin-arm64	https://nodejs.org/dist/v24.14.0/node-v24.14.0-darwin-arm64.tar.gz	a1a54f46a750d2523d628d924aab61758a51c9dad3e0238beb14141be9615dd3	node-v24.14.0-darwin-arm64/bin/node
+bun	1.3.10	linux-x64	https://github.com/oven-sh/bun/releases/download/bun-v1.3.10/bun-linux-x64.zip	f57bc0187e39623de716ba3a389fda5486b2d7be7131a980ba54dc7b733d2e08	bun-linux-x64/bun
+bun	1.3.10	darwin-arm64	https://github.com/oven-sh/bun/releases/download/bun-v1.3.10/bun-darwin-aarch64.zip	82034e87c9d9b4398ea619aee2eed5d2a68c8157e9a6ae2d1052d84d533ccd8d	bun-darwin-aarch64/bun

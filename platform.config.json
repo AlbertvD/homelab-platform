@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "checks": {
+    "secrets": { "mode": "enforce" },
+    "destructive": {
+      "mode": "enforce",
+      "exclude": [
+        { "glob": "checks/**", "reason": "the check scripts contain the destructive patterns as text" },
+        { "glob": "evals/**", "reason": "the older eval scripts contain the same patterns as text" },
+        { "glob": "tests/platform/**", "reason": "self-tests build destructive fixtures on purpose" }
+      ]
+    },
+    "build": { "mode": "off", "reason": "this repo has no TypeScript project to build" }
+  }
+}

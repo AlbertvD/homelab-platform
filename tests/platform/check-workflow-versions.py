@@ -12,7 +12,7 @@ Fails when a file in .github/workflows/:
      sha or repository. If other jobs take the ref from resolve-platform, its
      output must be what that step wrote, each of those jobs must need it
      directly, and neither the job nor the step may continue-on-error. A job
-     that sets its own status condition must use ACCEPTED_CONDITION.
+     that sets its own status condition must use one of ACCEPTED_CONDITIONS.
 
 Not covered: other ways to fetch main, such as git clone or curl in a script, a
 step that uses an action from this repo, or a checkout that names the repo or
@@ -38,7 +38,13 @@ OWN_SHA = "${{job.workflow_sha}}"
 OWN_REPO = "${{job.workflow_repository}}"
 RESOLVED = "${{needs.resolve-platform.outputs.platform_sha}}"
 
-ACCEPTED_CONDITION = "failure()&&needs.resolve-platform.result=='success'"
+# The only status conditions a job that uses the resolved platform commit may set: both need resolve-platform to have
+# succeeded, so an empty ref (which means main) is never used. always() is the gate job's (it must run when a
+# check failed or was cancelled, to turn the run red).
+ACCEPTED_CONDITIONS = (
+    "failure()&&needs.resolve-platform.result=='success'",
+    "always()&&needs.resolve-platform.result=='success'",
+)
 STATUS_FUNCTION = re.compile(r"(success|always|failure|cancelled)\(", re.IGNORECASE)
 GOOD_SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -163,9 +169,9 @@ def check_file(path):
                     yield "d", f"job {job_name} uses the resolved value without needing resolve-platform"
                 if problem:
                     yield "d", f"job {job_name} uses the resolved value, but {problem}"
-                if has_status_condition(job) and without_grouping(job["if"]) != ACCEPTED_CONDITION:
-                    yield "d", (f"job {job_name} has its own status condition; the only accepted one is "
-                                "failure() && needs.resolve-platform.result == 'success'")
+                if has_status_condition(job) and without_grouping(job["if"]) not in ACCEPTED_CONDITIONS:
+                    yield "d", (f"job {job_name} has its own status condition; the only accepted ones are "
+                                "failure() or always(), each && needs.resolve-platform.result == 'success'")
 
 
 def main():

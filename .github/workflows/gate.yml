@@ -1,0 +1,298 @@
+# The gate: C1 (secrets), C2 (destructive operations) and C5 (typecheck, tests, build) for one app repo.
+#
+# An app repo calls this workflow at one pinned commit (docs/gate.md) and makes its image job `needs: gate`.
+# The `gate` job here is green only when every check the policy expects ran and passed (checks/decide.py).
+#
+# Policy comes from the default branch (checks/policy.sh), never from the branch under test: on a push to the
+# default branch it is the pushed commit, on a pull request into it the base commit, everywhere else the default
+# branch's tip. A branch cannot switch a check off, add an old case or an allowlist entry for itself.
+#
+# Rules this file keeps (tests/platform/test-gate-workflow.py checks them):
+#   - `${{ }}` is never written inside a `run:`; every value goes through `env:`.
+#   - No `secrets:` block and no secret passed in any way; permissions are contents: read; checkouts keep no credentials.
+#   - Actions are pinned by full commit id.
+#   - No actions/cache: tools are fetched and verified on every run (a restored cache is code from an earlier run).
+#   - Every job has a timeout-minutes (the default is 360).
+#   - Check jobs declare no `outputs:`. The gate reads only the config job's outputs and each job's result.
+#   - Nothing in the config job runs code from the checked-out repository: it reads the policy and the diff.
+#   - Example for a caller that wants cheap hosted runners for Renovate and the CI machine for everything else:
+#       runner: ${{ startsWith(github.head_ref, 'renovate/') && 'ubuntu-latest' || 'ci-plain' }}
+name: Gate
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: >-
+          ONE runner label (e.g. ubuntu-latest or ci-plain). Not self-hosted, not a list, nothing with
+          master-docker in it; resolve-platform refuses those as its first step.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-platform:
+    name: Resolve platform commit
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    outputs:
+      platform_sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      # First, before anything is checked out. The refusal runs on the runner it judges, so on a label that
+      # never schedules (a bare self-hosted that no machine takes) a caller only sees the job wait; the
+      # message below is for labels that do schedule. The label is the caller's, so it is never echoed raw.
+      - name: Refuse runner labels the gate does not accept
+        env:
+          RUNNER_LABEL: ${{ inputs.runner }}
+        run: |
+          shown="${RUNNER_LABEL//[^A-Za-z0-9._-]/?}"
+          shown="${shown:0:40}"
+          fail() { echo "::error::runner label '$shown' is not accepted: $1 (use exactly one label, e.g. ubuntu-latest or ci-plain)"; exit 2; }
+          [ -n "${RUNNER_LABEL//[[:space:]]/}" ] || fail "it is empty"
+          case "$RUNNER_LABEL" in
+            [!A-Za-z0-9]*) fail "it must start with a letter or digit" ;;
+            *[!A-Za-z0-9._-]*) fail "it holds a space, comma, bracket, quote or other character that is not a letter, digit, dot, underscore or dash" ;;
+          esac
+          lower=$(printf '%s' "$RUNNER_LABEL" | tr '[:upper:]' '[:lower:]')
+          case "$lower" in
+            self-hosted) fail "a bare self-hosted label can be taken by any machine" ;;
+            *master-docker*) fail "master-docker is not a gate runner" ;;
+          esac
+      # job.workflow_sha is the commit this file was loaded from, so a caller gets the scripts that belong to the
+      # version it calls. An empty value would make checkout take main: refuse it.
+      - name: Get own commit
+        id: sha
+        env:
+          OWN_REPOSITORY: ${{ job.workflow_repository }}
+          OWN_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [[ "$OWN_REPOSITORY" != "AlbertvD/homelab-platform" ]]; then
+            echo "::error::job.workflow_repository is '$OWN_REPOSITORY', expected AlbertvD/homelab-platform"
+            exit 1
+          fi
+          if [[ ! "$OWN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::job.workflow_sha is not a 40-character commit id: '$OWN_SHA' (the runner may be too old)"
+            exit 1
+          fi
+          echo "sha=$OWN_SHA" >> "$GITHUB_OUTPUT"
+
+  config:
+    name: Config (which checks run)
+    needs: resolve-platform
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    # Outputs come from one step only (decide-set); it prints no branch text.
+    outputs:
+      run_secrets: ${{ steps.decide-set.outputs.run_secrets }}
+      run_destructive: ${{ steps.decide-set.outputs.run_destructive }}
+      run_build: ${{ steps.decide-set.outputs.run_build }}
+      policy_sha: ${{ steps.decide-set.outputs.policy_sha }}
+    steps:
+      - name: Tool preflight (the runner image has what the gate needs)
+        run: |
+          missing=""
+          for t in python3 git curl tar awk sed grep mktemp readlink; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+          done
+          command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing="$missing sha256sum-or-shasum"
+          if [ -n "$missing" ]; then
+            echo "::error::this runner image lacks:$missing (the gate cannot run here)"
+            exit 2
+          fi
+          python3 --version
+          git --version
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: AlbertvD/homelab-platform
+          ref: ${{ needs.resolve-platform.outputs.platform_sha }}
+          path: platform
+          persist-credentials: false
+      - name: Show the default branch's tip in this clone
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # Only information: policy.sh itself fails with 2 when it needs origin/<default> and it is missing.
+          git -C app rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH" || echo "origin/$DEFAULT_BRANCH is not in this clone"
+      - name: Decide which checks run
+        id: decide-set
+        run: bash platform/checks/gate-config.sh app --event-file "$GITHUB_EVENT_PATH" --github-output "$GITHUB_OUTPUT"
+      # Branch text (changed file names, added lines) goes only into the step summary, inside fences.
+      - name: Top of summary
+        env:
+          POLICY_SHA: ${{ steps.decide-set.outputs.policy_sha }}
+        run: bash platform/checks/gate-summary.sh app --event-file "$GITHUB_EVENT_PATH" --expect "$POLICY_SHA" --out "$GITHUB_STEP_SUMMARY"
+
+  secrets:
+    name: C1 secrets
+    needs: [resolve-platform, config]
+    if: needs.config.outputs.run_secrets == 'true'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Tool preflight (the runner image has what the gate needs)
+        run: |
+          missing=""
+          for t in python3 git curl tar awk sed grep mktemp readlink; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+          done
+          command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing="$missing sha256sum-or-shasum"
+          if [ -n "$missing" ]; then
+            echo "::error::this runner image lacks:$missing (the gate cannot run here)"
+            exit 2
+          fi
+          python3 --version
+          git --version
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: AlbertvD/homelab-platform
+          ref: ${{ needs.resolve-platform.outputs.platform_sha }}
+          path: platform
+          persist-credentials: false
+      - name: Show the default branch's tip in this clone
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # Only information: policy.sh itself fails with 2 when it needs origin/<default> and it is missing.
+          git -C app rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH" || echo "origin/$DEFAULT_BRANCH is not in this clone"
+      - name: C1 secrets
+        env:
+          POLICY_SHA: ${{ needs.config.outputs.policy_sha }}
+        run: bash platform/checks/gate-run.sh secrets app --event-file "$GITHUB_EVENT_PATH" --expect "$POLICY_SHA"
+
+  destructive:
+    name: C2 destructive operations
+    needs: [resolve-platform, config]
+    if: needs.config.outputs.run_destructive == 'true'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Tool preflight (the runner image has what the gate needs)
+        run: |
+          missing=""
+          for t in python3 git curl tar awk sed grep mktemp readlink; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+          done
+          command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing="$missing sha256sum-or-shasum"
+          if [ -n "$missing" ]; then
+            echo "::error::this runner image lacks:$missing (the gate cannot run here)"
+            exit 2
+          fi
+          python3 --version
+          git --version
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: AlbertvD/homelab-platform
+          ref: ${{ needs.resolve-platform.outputs.platform_sha }}
+          path: platform
+          persist-credentials: false
+      - name: Show the default branch's tip in this clone
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # Only information: policy.sh itself fails with 2 when it needs origin/<default> and it is missing.
+          git -C app rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH" || echo "origin/$DEFAULT_BRANCH is not in this clone"
+      - name: C2 destructive operations
+        env:
+          POLICY_SHA: ${{ needs.config.outputs.policy_sha }}
+        run: bash platform/checks/gate-run.sh destructive app --event-file "$GITHUB_EVENT_PATH" --expect "$POLICY_SHA"
+
+  build:
+    name: C5 typecheck, tests, build
+    needs: [resolve-platform, config]
+    if: needs.config.outputs.run_build == 'true'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Tool preflight (the runner image has what the gate needs)
+        run: |
+          missing=""
+          for t in python3 git curl tar awk sed grep mktemp readlink; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+          done
+          command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing="$missing sha256sum-or-shasum"
+          if [ -n "$missing" ]; then
+            echo "::error::this runner image lacks:$missing (the gate cannot run here)"
+            exit 2
+          fi
+          python3 --version
+          git --version
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: AlbertvD/homelab-platform
+          ref: ${{ needs.resolve-platform.outputs.platform_sha }}
+          path: platform
+          persist-credentials: false
+      - name: Show the default branch's tip in this clone
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # Only information: policy.sh itself fails with 2 when it needs origin/<default> and it is missing.
+          git -C app rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH" || echo "origin/$DEFAULT_BRANCH is not in this clone"
+      - name: C5 typecheck, tests, build
+        env:
+          POLICY_SHA: ${{ needs.config.outputs.policy_sha }}
+        run: bash platform/checks/gate-run.sh build app --event-file "$GITHUB_EVENT_PATH" --expect "$POLICY_SHA"
+
+  gate:
+    name: gate
+    needs: [resolve-platform, config, secrets, destructive, build]
+    # Not a bare always(): with a failed resolve-platform the platform checkout would get an empty ref and take main.
+    if: always() && needs.resolve-platform.result == 'success'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Tool preflight (the runner image has what the gate needs)
+        run: |
+          missing=""
+          for t in python3 git curl tar awk sed grep mktemp readlink; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+          done
+          command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing="$missing sha256sum-or-shasum"
+          if [ -n "$missing" ]; then
+            echo "::error::this runner image lacks:$missing (the gate cannot run here)"
+            exit 2
+          fi
+          python3 --version
+          git --version
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: AlbertvD/homelab-platform
+          ref: ${{ needs.resolve-platform.outputs.platform_sha }}
+          path: platform
+          persist-credentials: false
+      - name: Decide
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          rc=0
+          python3 -I platform/checks/decide.py >"$RUNNER_TEMP/decide.out" 2>"$RUNNER_TEMP/decide.err" || rc=$?
+          cat "$RUNNER_TEMP/decide.out" "$RUNNER_TEMP/decide.err"
+          {
+            echo "### Gate decision"
+            echo '```text'
+            cat "$RUNNER_TEMP/decide.out" "$RUNNER_TEMP/decide.err"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"

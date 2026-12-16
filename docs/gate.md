@@ -1,0 +1,179 @@
+# The gate
+
+`gate.yml` is a reusable workflow. An app repo calls it at one pinned commit and makes its image job wait for it.
+It runs three checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
+passed.
+
+| Check | Job id | What it does | Time limit |
+|---|---|---|---|
+| C1 secrets | `secrets` | gitleaks over the full history, the platform's rules plus five extra key shapes | 10 min |
+| C2 destructive operations | `destructive` | scans the current content of configured paths for `DROP TABLE`, `rm -rf /`, force pushes and the like | 5 min |
+| C5 typecheck, tests, build | `build` | the lockfile's TypeScript, then the configured commands, with node and bun fetched and verified | 20 min |
+
+## Connect an app repo
+
+```yaml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  gate:
+    uses: AlbertvD/homelab-platform/.github/workflows/gate.yml@<full 40-character commit id> # <version>
+    with:
+      runner: ci-plain        # exactly one label; see "Runner" below
+
+  image:
+    needs: gate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.gate.result == 'success'
+    runs-on: ci-plain
+    steps:
+      - run: echo "build and push the image here"
+```
+
+Rules for the caller side (they are what makes "only a commit that passed can deploy" true):
+
+- Triggers are `push` and `pull_request` only, never `pull_request_target`: there `policy.sh` takes the base sha and checkout takes the base, so a green run says nothing about the PR's code, and `github.ref` is main.
+- Pin `uses:` to a full commit id, never a branch or a tag you do not control.
+- Do not pass `secrets:` and never `secrets: inherit`. The gate needs no secret; the platform is public.
+- The image job has `needs: gate`. Its `if:` is either absent or contains `needs.gate.result == 'success'`. Never
+  `always()`, `!failure()` or `!cancelled()` on their own: a skipped gate would then let the image build.
+- The image job is in the same workflow as the `gate` call. No `workflow_run` hand-over, and no `paths-ignore` on the
+  push trigger (a push that skips the workflow skips the gate).
+- `needs: gate` means the whole called workflow: its six jobs (`resolve-platform`, `config`, `secrets`,
+  `destructive`, `build`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
+  `success`.
+- Deploy on push to the default branch only. A pull request runs the gate and builds nothing.
+
+### Runner
+
+`runner` is required and is **one label**: letters, digits, `.`, `_`, `-`, starting with a letter or digit. The first
+step of the workflow refuses an empty value, `self-hosted` (any case), anything containing `master-docker`, and
+anything with a comma, bracket, space or quote (exit 2, red). Reason: a bare `self-hosted` or a list can be taken by
+any machine, and `master-docker` is not a gate runner. The refusal runs on the runner it judges, so a label that never
+schedules just waits; the message is for labels that do.
+
+Renovate pull requests can use hosted runners and everything else the CI machine:
+
+```yaml
+      runner: ${{ startsWith(github.head_ref, 'renovate/') && 'ubuntu-latest' || 'ci-plain' }}
+```
+
+## Which policy applies
+
+Policy is `platform.config.json`, `.gitleaksignore` and `platform-old-cases/`. It is read from the default branch's
+side, never from the branch under test (`checks/policy.sh`):
+
+| Event | Policy comes from |
+|---|---|
+| push to the default branch | the pushed commit |
+| pull request into the default branch | the PR's base commit |
+| anything else (feature-branch push, PR into another base, dispatch, schedule) | the tip of the default branch |
+
+The `config` job decides which checks run and records the policy commit; every check job re-reads the policy with
+`--expect <that commit>` and stops with exit 2 if the default branch moved in between. A check job is started only when
+the config job said `true`, and runs with `--must-run`, so a policy that says `off` in a job that should run is exit 2,
+never a quiet skip.
+
+**A merged `off`, old case or allowlist entry applies from that push on the default branch (the pushed commit is the
+policy).** The guards are the red pull-request run and the top-of-summary rows below, which are printed again on the
+push run.
+
+### `platform.config.json`
+
+```json
+{
+  "version": 1,
+  "summary_paths": ["docs/**"],
+  "checks": {
+    "secrets":     { "mode": "enforce", "allow": [] },
+    "destructive": { "mode": "enforce", "paths": ["supabase/migrations/**", "**/*.sql"], "exclude": [{ "glob": "fixtures/**", "reason": "test data" }] },
+    "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun test"], "projects": [], "not_projects": [] }
+  }
+}
+```
+
+- `mode` is `enforce` or `off`. `off` needs a non-empty `reason`. There is no other mode.
+- Unknown keys anywhere, a duplicate key, a boolean `version`: exit 2.
+- `summary_paths` (optional) only **adds** globs to the list the top of the summary watches.
+- `checks.secrets.allow` entries have exactly `reason`, `rules` (rule ids) and `commits` (full 40-character ids).
+  They hide those rules in those commits only.
+
+### Old cases and allowlist entries
+
+- C1: a reviewed false positive goes in `.gitleaksignore` as the **full** fingerprint `commit:file:rule:line` with a
+  `# reason` line directly above. A commit-less `file:rule:line` is refused (it would hide every later secret at that
+  place). While any old case is listed, a path containing `:` anywhere in the scanned history is refused (rename it).
+- C2: `platform-old-cases/destructive.txt`, or a `destructive-ok: <reason>` marker on the statement.
+- They apply **after merge**. A commit id names a commit: after a squash or rebase merge the id changes. Order:
+  merge the pull request, then list the id the secret has **on the default branch** in a follow-up commit.
+- A pull request cannot list its own: the branch's copy of these files is not read.
+
+## What each result means
+
+`gate` job (its summary shows the decision table):
+
+| Result | Meaning |
+|---|---|
+| green, "all N expected checks ran and passed" | every check the policy turns on ran and passed |
+| green with "0 checks" warning | the policy switched every check off, with reasons; nothing was checked |
+| red | at least one expected check failed, was cancelled, timed out, was skipped or is missing, or the config is invalid |
+| skipped | `resolve-platform` failed (the workflow's own commit could not be resolved); the caller's job is red |
+
+Check job exit codes: **0** passed, **1** a violation (fix the code), **2** the check could not run (tool, config,
+network, runner image; also a moved policy or a refused runner label). 1 and 2 both block.
+
+### Top of the run summary
+
+Written by the `config` job, which runs no code from the repository. It shows the policy commit, each check's mode and
+reason, C2 paths, C5 commands, the sizes of the old-case lists, and:
+
+- every changed file in the watched list: `package.json`, lockfiles, `bunfig.toml`, `.npmrc`, `tsconfig*.json`,
+  `.gitattributes` (any directory), anything under `node_modules`, and at the root `platform.config.json`,
+  `.gitleaksignore`, `.gitleaks.toml`, `platform-old-cases/**`, `.github/workflows/**`, `.husky/**`, plus
+  `summary_paths`;
+- every added line holding `destructive-ok:` or `@ts-nocheck`;
+- "COULD NOT COMPARE" when there is no usable base (new branch, unknown or rewritten previous tip). It is never an
+  empty list.
+
+Branch text is shown only inside fenced blocks, escaped and capped, and never in the job log.
+
+## Stated limits
+
+These are not closed; the gate says so on every run or here.
+
+- **The branch's own workflow.** On a pull request the caller's workflow file is the branch's: it can re-pin the gate
+  to an older commit, drop `needs: gate` or choose `runner`. The gate cannot stop that. The `.github/workflows/**`
+  row at the top of the summary is the guard. The same goes for the **lockfile's TypeScript**: C5 uses the typescript
+  the branch's lockfile installs (install scripts are not run). Both are covered only by the summary rows.
+- **C1.** Content git treats as binary (a NUL byte, UTF-16 text) is not scanned. Content inside compressed or
+  committed git objects (a committed `.git` directory, archives) is not scanned. A secret in a shape no rule knows is
+  not found; a `re_` key made only of letters and `_` is read as an identifier. gitleaks reads the full history of the
+  checked-out commit, not other branches.
+- **C2.** A text scan: `rm -rf -- /`, SQL built by concatenation, operations behind another tool or a variable, and
+  anything outside the configured paths are not detected; shell files are checked per logical line.
+- **C5.** The commands run as the same user as the check, so a command can make **later** C5 commands pass (a
+  background process, files the next command trusts, system tools that user may write). Where that user has sudo
+  (ubuntu-latest) or is root, a command can make the **whole C5 job** pass. Isolation is per job, not per
+  command. Tools (node, bun, gitleaks) are fetched with pinned checksums and re-verified between commands. "Tests that
+  test nothing" is not checked yet.
+- **Runners.** `master-docker` is not a gate runner. The checks need python3, git, curl, tar, awk, sed, grep, mktemp,
+  readlink and sha256sum or shasum on the runner image; the first step of every job fails with exit 2 naming what is
+  missing. Git 2.31 or later is needed for local runs of `policy.sh`.
+- **No cache.** The gate uses no `actions/cache`: tools are fetched and verified on every run.
+- **No OpenBrain step.** The gate does not read or write lessons.
+
+## Local run
+
+`checks/run.sh <repo-dir>` runs the same check list from the default branch's policy (`--policy-ref <ref>` picks
+another commit; `--list` prints what would run; `--list --block` prints the "already enforced by the gate" block for a
+review file). It is **local only**: with `GITHUB_ACTIONS=true` it exits 2, because in CI the policy must come from the
+event. It checks committed work only and prints what it left out.
+
+## Changing a pinned tool
+
+`checks/update-tools.sh <name> <version>` fetches the upstream checksum files, rewrites both platform rows in
+`checks/tools.tsv`, prints the old and new rows for review and runs the self-tests. It fails closed if a checksum is
+missing.
