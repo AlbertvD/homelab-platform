@@ -109,8 +109,8 @@ except Exception: print("")' "$REPO")
     *) check_stop "checks.build.tests.runner '$TESTS_RUNNER' is not supported (only vitest; or 'none' with a reason)" ;;
   esac
   if [ "$TESTS_RUNNER" = vitest ]; then
-    SENTINEL=$(( RANDOM % 60 + 40 ))   # per run; a committed process.exit(<constant>) cannot hit it. Bar-raising only.
-    SENTINEL2=$(( SENTINEL + 100 ))    # second per-run code: the reporter does not recognise vitest's test API -> 2
+    SENTINEL=$(( RANDOM % 57 + 10 ))   # per run, 10..66 (below 128: a shell/signal exit is >=128; 0,1,2 stay outside); a committed process.exit(<constant>) cannot hit it. Bar-raising only.
+    SENTINEL2=$(( SENTINEL + 60 ))     # second per-run code, 70..126 (disjoint from SENTINEL): the reporter does not recognise vitest's test API -> 2
     mkdir -p "$TOOLDIR/c5"
     cat > "$TOOLDIR/c5/reporter.mjs" <<REPORTER
 // written by checks/build.sh for this run; imports nothing from the repo

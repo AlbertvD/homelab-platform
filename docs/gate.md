@@ -97,7 +97,7 @@ push run.
   "checks": {
     "secrets":     { "mode": "enforce", "allow": [] },
     "destructive": { "mode": "enforce", "paths": ["supabase/migrations/**", "**/*.sql"], "exclude": [{ "glob": "fixtures/**", "reason": "test data" }] },
-    "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun test"], "projects": [], "not_projects": [], "tests": { "runner": "vitest" } }
+    "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun run test"], "projects": [], "not_projects": [], "tests": { "runner": "vitest" } }
   }
 }
 ```
