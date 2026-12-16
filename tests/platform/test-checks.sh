@@ -242,6 +242,24 @@ perl -0pi -e 's/(    verify_tools\n    run node "\$VITEST_JS")/    echo tampered
 out=$(bash "$stub/build.sh" "$d" 2>&1); rc=$?
 [ $rc -eq 2 ] && printf '%s' "$out" | grep -q "reporter changed during the run" && ok "T17 reporter file changed before the run → 2" || { bad "T17 reporter tamper (rc=$rc)"; printf '%s\n' "$out" | tail -4; }
 
+echo "== C5 fix round (T17 v1.2): projects, reporter API"
+ZT="import {test} from 'vitest';\ntest('x', () => { 1 + 1; });\n"
+newv p1; printf "$ZT" > "$d/src/b.test.ts"
+printf "import {defineConfig} from 'vitest/config';\nexport default defineConfig({test:{projects:[{test:{name:'app'}}]}});\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 test.projects, plain project, zero-assertion test → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv p2; printf "$ZT" > "$d/src/b.test.ts"
+printf "import {defineConfig} from 'vitest/config';\nexport default defineConfig({test:{projects:[{test:{name:'app',expect:{requireAssertions:false}}}]}});\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 test.projects, project requireAssertions:false, zero-assertion test → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv p3; printf "$ZT" > "$d/src/b.test.ts"
+printf "import {defineConfig} from 'vitest/config';\nexport default defineConfig({test:{expect:{requireAssertions:false},projects:[{extends:true,test:{name:'app'}}]}});\n" > "$d/vitest.config.ts"; cfgt "$d" "$VT"; commit "$d"
+expect "T17 test.projects extends:true, root requireAssertions:false, zero-assertion test → 1" 1 build.sh "$d" "tests: vitest run failed"
+newv p4; cfgt "$d" "$VT"; commit "$d"
+stub="$T/p4stub"; mkdir -p "$stub"; cp "$CHECKS/build.sh" "$stub/build.sh"; cp -R "$CHECKS/lib" "$stub/lib"
+for f in "$CHECKS"/*.py "$CHECKS"/*.sh "$CHECKS/tools.tsv"; do [ -e "$stub/$(basename "$f")" ] || cp "$f" "$stub/"; done
+perl -0pi -e "s/typeof t\.options\.mode !== 'string'/true/" "$stub/build.sh"; grep -q "if (!t.options || true)" "$stub/build.sh" || bad "T17 p4 stub edit did not apply"
+out=$(bash "$stub/build.sh" "$d" 2>&1); rc=$?
+[ $rc -eq 2 ] && printf '%s' "$out" | grep -q "reporter API not recognised" && ok "T17 test object without options.mode → 2 (reporter API not recognised)" || { bad "T17 reporter API guard (rc=$rc)"; printf '%s\n' "$out" | tail -4; }
+
 echo "== round 2: false greens from the fresh review (each was a probe; written before the fixes)"
 tok_repo() {  # tok_repo <name> -> repo with a committed token (and the fingerprint in $FP)
   d=$(mkrepo "$1"); cfg "$d" "$CFG_ALL"; echo "token = $TOKEN" > "$d/leak.txt"; mkdir -p "$d/src"; commit "$d" leak

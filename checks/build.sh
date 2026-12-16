@@ -21,7 +21,12 @@
 # repo's config or script; the result is a per-run exit code set by a reporter this script writes (sha256 recorded,
 # verified like the tools). Exit 0 means the reporter did not run: 'could not check'. In-process repo code (a vitest
 # config plugin, a globalSetup) can still change any result: the target is mistakes and config changes, not a
-# hostile branch, the same line as below.
+# hostile branch, the same line as below. The reporter forces expect.requireAssertions on every vitest project (the
+# CLI flag reaches only the root config, so test.projects would turn it off) and gives no pass if any project lacks it;
+# a test object without a string options.mode means the reporter API is not recognised: could not check (2).
+# Limits: 'a test without an assertion' means without an expect(...) call: expect(x) with no matcher counts. In a
+# test.concurrent test the global expect shares one counter, so a zero-assertion concurrent test can pass on another
+# test's count; vitest's docs say to use the test context's expect there. The reporter cannot close that.
 #
 # Limits (stated, not closed): commands run as the same user as this check, so a command can still make LATER
 # C5 commands pass by other means (a background process that outlives it, files the next command trusts, the
@@ -105,25 +110,37 @@ except Exception: print("")' "$REPO")
   esac
   if [ "$TESTS_RUNNER" = vitest ]; then
     SENTINEL=$(( RANDOM % 60 + 40 ))   # per run; a committed process.exit(<constant>) cannot hit it. Bar-raising only.
+    SENTINEL2=$(( SENTINEL + 100 ))    # second per-run code: the reporter does not recognise vitest's test API -> 2
     mkdir -p "$TOOLDIR/c5"
     cat > "$TOOLDIR/c5/reporter.mjs" <<REPORTER
 // written by checks/build.sh for this run; imports nothing from the repo
 export default class C5Reporter {
+  // The CLI --expect.requireAssertions reaches only the root config; a project (test.projects) does not get it.
+  // So force it on every project here, before any test runs, and check it again at the end (fail closed).
+  onInit(vitest) {
+    this.vitest = vitest;
+    for (const p of vitest.projects) p.config.expect = { ...(p.config.expect || {}), requireAssertions: true };
+  }
   onTestRunEnd(modules, errors, reason) {
-    let files = 0, passed = 0, skipped = 0, bad = [];
+    let files = 0, passed = 0, skipped = 0, bad = [], unknownApi = false;
+    const projs = this.vitest ? this.vitest.projects : [];
+    const guardOn = projs.length > 0 && projs.every((p) => p.config.expect && p.config.expect.requireAssertions === true);
     for (const m of modules) {
       files++;
       for (const t of m.children.allTests()) {
+        if (!t.options || typeof t.options.mode !== 'string') unknownApi = true;
         const st = t.result().state;
         if (st === 'passed') { passed++; if (t.options && t.options.fails) bad.push(t.fullName + ' (test.fails passes whatever it asserts)'); }
         else if (st === 'skipped') skipped++;
       }
     }
-    const ok = reason === 'passed' && errors.length === 0 && passed > 0 && bad.length === 0;
+    const ok = reason === 'passed' && errors.length === 0 && passed > 0 && bad.length === 0 && guardOn && !unknownApi;
     console.log('c5: files=' + files + ' passed=' + passed + ' skipped=' + skipped + ' reason=' + reason + ' errors=' + errors.length);
     if (passed === 0) console.log('c5: no test passed: zero files, zero tests, or everything skipped/todo/filtered out');
     for (const b of bad) console.log('c5: violation: ' + b);
-    process.exitCode = ok ? $SENTINEL : 1;
+    if (!guardOn) console.log('c5: violation: requireAssertions is not on for every vitest project');
+    if (unknownApi) console.log('c5: reporter API not recognised: a test has no options.mode string; the .fails rule cannot be checked');
+    process.exitCode = unknownApi ? $SENTINEL2 : ok ? $SENTINEL : 1;
   }
 }
 REPORTER
@@ -183,6 +200,7 @@ sys.exit(0 if v and tuple(map(int,v.groups()))>=(3,2,4) else 1)' "$VITEST_VERSIO
     verify_tools
     run node "$VITEST_JS" "${vargs[@]}"; vrc=$?
     if [ "$vrc" -eq 0 ]; then check_stop "vitest exited 0 but the C5 reporter did not report: its result cannot be trusted (config or test code ended the run?)"
+    elif [ "$vrc" -eq "$SENTINEL2" ]; then check_stop "reporter API not recognised: this vitest's test objects have no options.mode, so the C5 reporter cannot check test.fails (see the c5: lines above)"
     elif [ "$vrc" -ne "$SENTINEL" ]; then
       check_fail "tests: vitest run failed, or ran no test, or a test made no assertion (exit $vrc; see the c5: lines above)"
       check_fix "every test needs at least one expect(); at least one test must run and pass; test.fails is not allowed"; exit 1; fi
