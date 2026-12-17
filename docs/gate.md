@@ -1,7 +1,7 @@
 # The gate
 
 `gate.yml` is a reusable workflow. An app repo calls it at one pinned commit and makes its image job wait for it.
-It runs three checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
+It runs four checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
 passed.
 
 | Check | Job id | What it does | Time limit |
@@ -9,6 +9,7 @@ passed.
 | C1 secrets | `secrets` | gitleaks over the full history, the platform's rules plus five extra key shapes | 10 min |
 | C2 destructive operations | `destructive` | scans the current content of configured paths for `DROP TABLE`, `rm -rf /`, force pushes and the like | 5 min |
 | C5 typecheck, tests, build | `build` | the lockfile's TypeScript, then the configured commands, with node and bun fetched and verified | 20 min |
+| C7 controls come from the component library | `controls` | scans the current content of configured paths for hand-built controls (`<button>`, `<input>`, `<select>`, `<textarea>`, a handler or `role="button"` on another lowercase tag, `createElement` of those, any `.jsx`) | 5 min |
 
 ## Connect an app repo
 
@@ -49,8 +50,8 @@ Rules for the caller side (they are what makes "only a commit that passed can de
   `always()`, `!failure()` or `!cancelled()` on their own: a skipped gate would then let the image build.
 - The image job is in the same workflow as the `gate` call. No `workflow_run` hand-over, and no `paths-ignore` on the
   push trigger (a push that skips the workflow skips the gate).
-- `needs: gate` means the whole called workflow: its six jobs (`resolve-platform`, `config`, `secrets`,
-  `destructive`, `build`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
+- `needs: gate` means the whole called workflow: its seven jobs (`resolve-platform`, `config`, `secrets`,
+  `destructive`, `build`, `controls`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
   `success`.
 - Deploy on push to the default branch only. A pull request runs the gate and builds nothing.
 
@@ -97,13 +98,18 @@ push run.
   "checks": {
     "secrets":     { "mode": "enforce", "allow": [] },
     "destructive": { "mode": "enforce", "paths": ["supabase/migrations/**", "**/*.sql"], "exclude": [{ "glob": "fixtures/**", "reason": "test data" }] },
-    "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun run test"], "projects": [], "not_projects": [], "tests": { "runner": "vitest" } }
+    "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun run test"], "projects": [], "not_projects": [], "tests": { "runner": "vitest" } },
+    "controls":    { "mode": "enforce", "paths": ["src/**"], "exclude": [{ "glob": "src/components/ui/**", "reason": "the component library itself" }], "replacements": { "button": "use <Button> from components/ui" } }
   }
 }
 ```
 
 - `mode` is `enforce` or `off`. `off` needs a non-empty `reason`. There is no other mode.
 - Unknown keys anywhere, a duplicate key, a boolean `version`: exit 2.
+- `checks.controls` (C7) is **optional**: absent means off with the reason "not configured" (a required key would
+  make the pull request that bumps the pin and adds the key unable to go green). `enforce` needs `paths`, written as
+  **directory globs** (`src/**`, never `src/**/*.tsx`): the check picks the extensions itself, so `.jsx` cannot slip
+  past a glob. `exclude` entries need a reason; `replacements` (optional) is a short text per tag shown in the message.
 - `summary_paths` (optional) only **adds** globs to the list the top of the summary watches.
 - `checks.secrets.allow` entries have exactly `reason`, `rules` (rule ids) and `commits` (full 40-character ids).
   They hide those rules in those commits only.
@@ -114,6 +120,12 @@ push run.
   `# reason` line directly above. A commit-less `file:rule:line` is refused (it would hide every later secret at that
   place). While any old case is listed, a path containing `:` anywhere in the scanned history is refused (rename it).
 - C2: `platform-old-cases/destructive.txt`, or a `destructive-ok: <reason>` marker on the statement.
+- C7: `platform-old-cases/controls.txt` (`file<TAB>count<TAB>reason<TAB>text`; the text is the opening tag with
+  whitespace collapsed; the failure message prints the whole text on a `key (copy into ...)` line), or a `controls-ok: <reason>` marker in a
+  comment-only line (`//` or `{/* */}`) directly above the tag, in a comment trailing on the tag's first line (as in
+  C2), or in a comment inside the opening tag. A marker in a string, or without a reason, does not allow it. A `//` in
+  visible JSX text on the tag's line reads as a comment (as in C2), so a marker written there allows the tag; the
+  run summary lists every added `controls-ok:` line for the reviewer.
 - They apply **after merge**. A commit id names a commit: after a squash or rebase merge the id changes. Order:
   merge the pull request, then list the id the secret has **on the default branch** in a follow-up commit.
 - A pull request cannot list its own: the branch's copy of these files is not read.
@@ -140,8 +152,9 @@ reason, C2 paths, C5 commands, the sizes of the old-case lists, and:
 - every changed file in the watched list: `package.json`, lockfiles, `bunfig.toml`, `.npmrc`, `tsconfig*.json`,
   `.gitattributes` (any directory), anything under `node_modules`, and at the root `platform.config.json`,
   `.gitleaksignore`, `.gitleaks.toml`, `platform-old-cases/**`, `.github/workflows/**`, `.husky/**`, plus
-  `summary_paths`;
-- every added line holding `destructive-ok:` or `@ts-nocheck`;
+  `summary_paths`. Excluded places (the component library, tests) are worth listing there: a new file in them then
+  shows at the top of the summary instead of passing unseen;
+- every added line holding `destructive-ok:`, `controls-ok:` or `@ts-nocheck`;
 - "COULD NOT COMPARE" when there is no usable base (new branch, unknown or rewritten previous tip). It is never an
   empty list.
 
@@ -161,6 +174,13 @@ These are not closed; the gate says so on every run or here.
   checked-out commit, not other branches.
 - **C2.** A text scan: `rm -rf -- /`, SQL built by concatenation, operations behind another tool or a variable, and
   anything outside the configured paths are not detected; shell files are checked per logical line.
+- **C7.** A text scan with one tag reader. Not detected: a capitalised component with a handler (`<Card onClick>`),
+  a namespaced tag (`<motion.button>`), a handler spread in as `{...props}`, a role set through a variable, anything
+  outside `paths`. Comments and strings are **matched** (a `<button>` in a comment is a hit) because stripping them
+  safely in TSX is not cheap and a wrong strip hides code. A regex literal holding a brace, or a quote the reader
+  cannot follow, can hide a handler on a non-control tag (raw controls are still counted). `<input type="hidden">`
+  written as a literal is exempt. A `controls-ok:` marker can be added by a branch for itself, as in C2: the summary
+  row lists every added one.
 - **C5.** The commands run as the same user as the check, so a command can make **later** C5 commands pass (a
   background process, files the next command trusts, system tools that user may write). Where that user has sudo
   (ubuntu-latest) or is root, a command can make the **whole C5 job** pass. Isolation is per job, not per

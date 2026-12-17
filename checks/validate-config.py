@@ -3,11 +3,12 @@
 
   validate-config.py <repo-dir>                  print run.<check>=true|false and effective settings
   validate-config.py <repo-dir> --check NAME --json   print that check's settings as JSON
-  validate-config.py <repo-dir> --github-output  print run_<check>=true|false (the config job appends this to GITHUB_OUTPUT)
+  validate-config.py <repo-dir> --github-output  print run_<check>=true|false (secrets, destructive, build, controls) (the config job appends this to GITHUB_OUTPUT)
   validate-config.py <repo-dir> --all-json       print {"checks": effective settings per check, "summary_paths": [...]} (the run summary)
   validate-config.py <repo-dir> --block [--policy-sha SHA]   a short markdown "already enforced by the gate" block
 <repo-dir> is the POLICY dir (the default branch's copy), never the checked-out branch.
 Exit 0 valid, 2 invalid/missing (could not check). Unknown keys anywhere = 2.
+checks.controls (C7) is optional: absent means off with the reason "not configured"; enforce needs paths.
 summary_paths (optional, top level): extra globs the run summary lists when a change touches them; it only adds to the built-in list.
 """
 import json, os, re, sys
@@ -17,7 +18,10 @@ CHECKS = {
     "secrets": {"mode", "reason", "allow"},
     "destructive": {"mode", "reason", "paths", "exclude"},
     "build": {"mode", "reason", "commands", "projects", "not_projects", "node", "bun", "tests"},
+    "controls": {"mode", "reason", "paths", "exclude", "replacements"},
 }
+FILE_GLOB = re.compile(r"\*\.|\.(tsx|jsx|ts|js|mjs)$")   # paths of C7 are directory globs (T22 v1.2); exclude may use file patterns
+OPTIONAL = {"controls": {"mode": "off", "reason": "not configured"}}   # absent = off (T22 F1: a required key would deadlock the pin bump)
 errors = []
 def err(m): errors.append(m)
 
@@ -89,6 +93,7 @@ def effective(cfg):
     for k in set(checks) - set(CHECKS): err(f"unknown check '{k}' (known: {', '.join(sorted(CHECKS))})")
     for name, allowed in CHECKS.items():
         c = checks.get(name)
+        if c is None and name in OPTIONAL: res[name] = dict(OPTIONAL[name]); continue
         if c is None: err(f"checks.{name} is missing (set it to enforce, or off with a reason)"); continue
         if not isinstance(c, dict): err(f"checks.{name} must be an object"); continue
         for k in set(c) - allowed: err(f"checks.{name}: unknown key '{k}'")
@@ -105,6 +110,17 @@ def effective(cfg):
         if name == "destructive":
             out["paths"] = str_list(c["paths"], w + ".paths", 1) if "paths" in c else DEFAULT_PATHS
             out["exclude"] = reasoned(c.get("exclude", []), w + ".exclude", "glob")
+        if name == "controls":
+            if "paths" in c:
+                out["paths"] = str_list(c["paths"], w + ".paths", 1)
+                for g in out["paths"]:
+                    if FILE_GLOB.search(g): err(f"{w}.paths: '{g}' names a file pattern; paths are directory globs, not file patterns (use src/**; the check picks the extensions, and a file glob would skip .jsx)")
+            elif mode == "enforce": err(f"{w}.paths is required when mode is 'enforce' (directory globs such as src/**; there is no default)")
+            out["exclude"] = reasoned(c.get("exclude", []), w + ".exclude", "glob")
+            rep = c.get("replacements", {})
+            if not isinstance(rep, dict) or not all(isinstance(k, str) and re.fullmatch(r"[a-z][a-z0-9]*", k) and nonempty_str(v) for k, v in rep.items()):
+                err(f"{w}.replacements must be an object of lower-case tag name -> non-empty text")
+            else: out["replacements"] = dict(rep)
         if name == "build":
             out["commands"] = str_list(c.get("commands", []), w + ".commands", 1) if mode == "enforce" or "commands" in c else []
             out["projects"] = str_list(c.get("projects", []), w + ".projects")
@@ -129,7 +145,7 @@ def block(res, sha):
     """The short list REVIEW.md points at, generated from the effective settings so it cannot drift from them."""
     code = lambda x: "`" + str(x).replace("`", "'") + "`"
     out = [f"**Already enforced by the gate** (generated from platform.config.json{' at ' + code(sha) if sha else ''}; reviewers: do not spend findings on these):"]
-    sec, des, bld = res["secrets"], res["destructive"], res["build"]
+    sec, des, bld, ctl = res["secrets"], res["destructive"], res["build"], res["controls"]
     out.append("- Secrets (C1): gitleaks over the full history, platform rules" + (f", {len(sec['allow'])} allowlist entr{'y' if len(sec['allow']) == 1 else 'ies'}" if sec["mode"] == "enforce" else "") if sec["mode"] == "enforce"
                else f"- Secrets (C1): OFF, reason: {sec['reason']}")
     if des["mode"] == "enforce":
@@ -139,6 +155,10 @@ def block(res, sha):
     if bld["mode"] == "enforce":
         out.append("- Typecheck, tests and build (C5): projects " + ", ".join(code(x) for x in bld["projects"]) + "; commands in order: " + ", ".join(code(x) for x in bld["commands"]))
     else: out.append(f"- Typecheck, tests and build (C5): OFF, reason: {bld['reason']}")
+    if ctl["mode"] == "enforce":
+        out.append("- Controls come from the component library (C7): hand-built controls in " + ", ".join(code(x) for x in ctl["paths"])
+                   + ("; excluded: " + ", ".join(code(e["glob"]) for e in ctl["exclude"]) if ctl["exclude"] else ""))
+    else: out.append(f"- Controls come from the component library (C7): OFF, reason: {ctl['reason']}")
     return "\n".join(out)
 
 def main():

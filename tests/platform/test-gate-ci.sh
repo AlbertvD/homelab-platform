@@ -49,9 +49,9 @@ got=$(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-b3.json" 2>/dev/null | a
 [ "$got" = "$new_tip" ] && ok "push to a feature branch -> the default branch's tip" || bad "feature push policy is '$got'"
 
 echo "== --must-run: a check the gate expected cannot be 'off' (V8-8)"
-g=$(mkgate m1); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"}}}'; commit "$g" off
-pol=$(mkpol m1 '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"}}}')
-for s in secrets destructive build; do
+g=$(mkgate m1); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"},"controls":{"mode":"off","reason":"fixture"}}}'; commit "$g" off
+pol=$(mkpol m1 '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"},"controls":{"mode":"off","reason":"fixture"}}}')
+for s in secrets destructive build controls; do
   run_expect "$s: off without --must-run -> SKIPPED, 0" 0 "SKIPPED" bash "$CHECKS/$s.sh" "$g" --policy-dir "$pol"
   run_expect "$s: off with --must-run -> 2" 2 "must|expected|off" bash "$CHECKS/$s.sh" "$g" --policy-dir "$pol" --must-run
 done
@@ -64,15 +64,15 @@ event "$T/ev-c1.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 O="$T/c1.out"; : > "$O"
 out=$(bash "$CHECKS/gate-config.sh" "$g" --event-file "$T/ev-c1.json" --github-output "$O" 2>&1); rc=$?
 [ "$rc" -eq 0 ] && ok "valid config -> 0" || { bad "valid config (rc $rc)"; echo "$out" | tail -5; }
-want=$(printf 'run_secrets=true\nrun_destructive=true\nrun_build=false\npolicy_sha=%s\n' "$tip")
-[ "$(cat "$O")" = "$want" ] && ok "outputs are exactly run_secrets, run_destructive, run_build and policy_sha" || { bad "outputs differ"; cat "$O"; }
+want=$(printf 'run_secrets=true\nrun_destructive=true\nrun_build=false\nrun_controls=false\npolicy_sha=%s\n' "$tip")
+[ "$(cat "$O")" = "$want" ] && ok "outputs are exactly run_secrets, run_destructive, run_build, run_controls and policy_sha" || { bad "outputs differ"; cat "$O"; }
 printf '%s' "$out" | grep -q "$tip" && ok "prints the policy sha" || bad "no policy sha printed"
 # a config whose text tries to forge outputs and workflow commands
 EVIL='x\nrun_secrets=false\n::set-output name=run_secrets::false\n::add-mask::abc'
 g=$(mkgate c2); cfg "$g" "{\"version\":1,\"checks\":{\"secrets\":{\"mode\":\"enforce\",\"reason\":\"$EVIL\"},\"destructive\":{\"mode\":\"enforce\"},\"build\":{\"mode\":\"off\",\"reason\":\"y\"}}}"; commit "$g" evil
 tip=$(git_ "$g" rev-parse HEAD); event "$T/ev-c2.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 O="$T/c2.out"; : > "$O"; out=$(bash "$CHECKS/gate-config.sh" "$g" --event-file "$T/ev-c2.json" --github-output "$O" 2>&1)
-[ "$(grep -c '' "$O")" = 4 ] && grep -qx 'run_secrets=true' "$O" && ! grep -q 'run_secrets=false' "$O" && ok "a reason with 'run_secrets=false' on its own line leaves run_secrets=true and adds no line" || { bad "output file forged"; cat "$O"; }
+[ "$(grep -c '' "$O")" = 5 ] && grep -qx 'run_secrets=true' "$O" && ! grep -q 'run_secrets=false' "$O" && ok "a reason with 'run_secrets=false' on its own line leaves run_secrets=true and adds no line" || { bad "output file forged"; cat "$O"; }
 printf '%s' "$out" | grep -qi 'set-output\|add-mask' && bad "the step printed branch text on stdout" || ok "the step prints no branch text"
 # invalid config: the errors may quote branch text; they must sit inside stop-commands, and no output is written
 g=$(mkgate c3); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"::set-output name=run_secrets::false"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"y"}}}'; commit "$g" bad
@@ -109,6 +109,18 @@ printf '%s' "$out" | grep -q '^::stop-commands::' && ok "check output is printed
 g=$(mkgate r2); tip=$(git_ "$g" rev-parse origin/main); event "$T/ev-r2.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 run_expect "clean push to main, C1 -> 0" 0 "PASS" bash "$CHECKS/gate-run.sh" secrets "$g" --event-file "$T/ev-r2.json" --expect "$tip"
 run_expect "clean push to main, C2 -> 0" 0 "PASS" bash "$CHECKS/gate-run.sh" destructive "$g" --event-file "$T/ev-r2.json" --expect "$tip"
+# C7 through gate-run.sh: enforced by the pushed commit's policy; branch text only inside stop-commands
+CTL='{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"},"controls":{"mode":"enforce","paths":["src/**"]}}}'
+g=$(mkgate r4); cfg "$g" "$CTL"; mkdir -p "$g/src"; echo 'export const A = () => <Button>x</Button>;' > "$g/src/a.tsx"; commit "$g" ctl; tip=$(git_ "$g" rev-parse HEAD)
+event "$T/ev-r4.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
+run_expect "clean push to main, C7 -> 0" 0 "PASS" bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r4.json" --expect "$tip"
+echo 'export const B = () => <button title="::set-output name=x::y">z</button>;' > "$g/src/b.tsx"; commit "$g" plant; tip=$(git_ "$g" rev-parse HEAD)
+event "$T/ev-r5.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
+run_expect "planted <button>, C7 -> 1" 1 "raw-control" bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r5.json" --expect "$tip"
+out=$(bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r5.json" --expect "$tip" 2>&1)
+printf '%s\n' "$out" | awk '/^::stop-commands::/{a=NR} /set-output name=x/{b=NR} /^::[0-9a-f]+::$/{c=NR} END{exit !(a && b && c && a<b && b<c)}' && ok "C7: matched tag text is printed only inside ::stop-commands::" || bad "C7 output outside stop-commands"
+g=$(mkgate r6); tip=$(git_ "$g" rev-parse origin/main); event "$T/ev-r6.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
+run_expect "C7 not configured but the job was started (--must-run) -> 2, never SKIPPED" 2 "must|expected|off" bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r6.json" --expect "$tip"
 # merged 'off' (D1): the pushed commit is the policy, but a job the config job expected to run finds 'off' -> 2
 g=$(mkgate r3); cfg "$g" "$CFG_SECRETS_OFF"; commit "$g" off; tip=$(git_ "$g" rev-parse HEAD); event "$T/ev-r3.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 run_expect "the policy says off but the job was started anyway (--must-run) -> 2, never SKIPPED" 2 "must|expected|off" bash "$CHECKS/gate-run.sh" secrets "$g" --event-file "$T/ev-r3.json" --expect "$tip"
@@ -117,7 +129,7 @@ echo "== validate-config.py: summary_paths and --all-json"
 VC() { python3 -I "$CHECKS/validate-config.py" "$@"; }
 sp() { printf '{"version":1,"summary_paths":%s,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}' "$1"; }
 p=$(mkpol sp1 "$(sp '["docs/**","Makefile"]')"); out=$(VC "$p" --all-json); rc=$?
-[ "$rc" -eq 0 ] && printf '%s' "$out" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["summary_paths"]==["docs/**","Makefile"]; assert set(d["checks"])=={"secrets","destructive","build"}' && ok "summary_paths is accepted and --all-json returns it with the checks" || bad "summary_paths / --all-json"
+[ "$rc" -eq 0 ] && printf '%s' "$out" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["summary_paths"]==["docs/**","Makefile"]; assert set(d["checks"])=={"secrets","destructive","build","controls"}' && ok "summary_paths is accepted and --all-json returns it with the checks" || bad "summary_paths / --all-json"
 p=$(mkpol sp2 "$CFG_ALL"); VC "$p" --all-json | python3 -I -c 'import json,sys; assert json.load(sys.stdin)["summary_paths"]==[]' && ok "summary_paths defaults to []" || bad "default summary_paths"
 for v in '"docs/**"' '[1]' '[""]' '{"a":1}' '[" "]'; do
   p=$(mkpol sp3 "$(sp "$v")"); run_expect "summary_paths $v -> 2" 2 "summary_paths" python3 -I "$CHECKS/validate-config.py" "$p"; done
@@ -161,6 +173,18 @@ SUM --app "$d" --policy-dir "$pol" --event-file "$T/sev2.json" --policy-sha "$ba
 grep -qE 'm\.sql:2:.*destructive-ok:' "$T/s2.md" && ok "an added destructive-ok: line is listed with file:line" || { bad "destructive-ok marker"; cat "$T/s2.md"; }
 grep -qE 'src/b\.ts:1:.*@ts-nocheck' "$T/s2.md" && ok "an added @ts-nocheck line is listed" || bad "@ts-nocheck marker"
 grep -qE 'note\.md:1:.*destructive-ok:' "$T/s2.md" && ok "the marker is found in any file, not only listed ones" || bad "marker in note.md"
+d=$(mksum s2b); base=$(git_ "$d" rev-parse HEAD); pol=$(mkpolicy s2b "$d"); git_ "$d" checkout -q -b feature
+printf 'export const A = () => (\n  <div>\n    {/* controls-ok: native file picker */}\n    <input type="file" />\n  </div>\n);\n' > "$d/src/c.tsx"; commit "$d" c7marker
+event "$T/sev2b.json" "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$base\"},\"head\":{\"sha\":\"x\"}},$dflt}"
+SUM --app "$d" --policy-dir "$pol" --event-file "$T/sev2b.json" --policy-sha "$base" >"$T/s2b.md" 2>&1
+grep -qE 'src/c\.tsx:3:.*controls-ok:' "$T/s2b.md" && ok "an added controls-ok: line is listed with file:line (F2)" || { bad "controls-ok marker"; cat "$T/s2b.md"; }
+# v1.2 (3): a "//" in JSX text before the marker reads as a comment (the C2 rule); the line is listed for the reviewer
+d=$(mksum s2c); base=$(git_ "$d" rev-parse HEAD); pol=$(mkpolicy s2c "$d"); git_ "$d" checkout -q -b feature
+printf 'export const A = () => <p><button>x</button> // controls-ok: text</p>;\n' > "$d/src/d.tsx"; commit "$d" c7text
+event "$T/sev2c.json" "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$base\"},\"head\":{\"sha\":\"x\"}},$dflt}"
+SUM --app "$d" --policy-dir "$pol" --event-file "$T/sev2c.json" --policy-sha "$base" >"$T/s2c.md" 2>&1
+grep -qE 'src/d\.tsx:1:.*controls-ok:' "$T/s2c.md" && ok "a marker written in JSX text is listed in the summary like any other (v1.2 limit)" || { bad "controls-ok text marker"; cat "$T/s2c.md"; }
+grep -qE '^controls +off' "$T/s2b.md" && grep -q 'not configured' "$T/s2b.md" && ok "the settings block shows controls: off, not configured (F1)" || { bad "controls settings row"; cat "$T/s2b.md"; }
 # V8-7: a branch .gitattributes cannot hide added lines
 d=$(mksum s3); base=$(git_ "$d" rev-parse HEAD); pol=$(mkpolicy s3 "$d"); git_ "$d" checkout -q -b feature
 printf '*.sql -diff\n*.dat binary\n' > "$d/.gitattributes"; printf 'x\n-- destructive-ok: hidden?\n' > "$d/h.sql"

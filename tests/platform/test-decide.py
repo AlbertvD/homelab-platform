@@ -6,7 +6,7 @@ import json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DECIDE = os.path.join(os.environ.get("CHECKS_UNDER_TEST", os.path.join(HERE, "..", "..", "checks")), "decide.py")
-CHECKS = ["secrets", "destructive", "build"]
+CHECKS = ["secrets", "destructive", "build", "controls"]
 
 def needs(config="success", outputs=None, results=None, drop_jobs=(), config_present=True):
     """A made-up needs object. outputs: dict of config outputs (default: all three 'true')."""
@@ -43,12 +43,14 @@ def without(key):
 
 CASES = [
     # name, needs, expected exit, text expected in output
-    ("all three expected and passed", needs(), 0, "PASS"),
+    ("all four expected and passed", needs(), 0, "PASS"),
     ("build off (skipped), the others passed", needs(outputs=outs(build="false"), results={"build": "skipped"}), 0, "PASS"),
     ("build off and its job ran green (script printed SKIPPED)", needs(outputs=outs(build="false")), 0, "PASS"),
     ("build off and the job is absent from needs", needs(outputs=outs(build="false"), drop_jobs=("build",)), 0, "PASS"),
-    ("all three off, stated: passes but says no check ran", needs(outputs=outs(secrets="false", destructive="false", build="false"),
-        results={"secrets": "skipped", "destructive": "skipped", "build": "skipped"}), 0, "0 checks"),
+    ("controls off (skipped), the others passed", needs(outputs=outs(controls="false"), results={"controls": "skipped"}), 0, "PASS"),
+    ("controls off and its job is absent from needs", needs(outputs=outs(controls="false"), drop_jobs=("controls",)), 0, "PASS"),
+    ("all four off, stated: passes but says no check ran", needs(outputs=outs(secrets="false", destructive="false", build="false", controls="false"),
+        results={"secrets": "skipped", "destructive": "skipped", "build": "skipped", "controls": "skipped"}), 0, "0 checks"),
     # a check that was expected and did not pass
     *[(f"{c} {res}", needs(results={c: res}), 1, c) for c in CHECKS for res in ("failure", "cancelled", "skipped")],
     *[(f"{c} result empty", needs(results={c: ""}), 1, c) for c in CHECKS],
@@ -57,6 +59,9 @@ CASES = [
     *[(f"{c} expected but its job is absent from needs (m)", needs(drop_jobs=(c,)), 1, c) for c in CHECKS],
     # a check that is switched off must not have run and failed either
     ("build off but its job failed", needs(outputs=outs(build="false"), results={"build": "failure"}), 1, "build"),
+    ("controls off but its job failed (F2)", needs(outputs=outs(controls="false"), results={"controls": "failure"}), 1, "controls"),
+    ("controls off but its job was cancelled (F2)", needs(outputs=outs(controls="false"), results={"controls": "cancelled"}), 1, "controls"),
+    ("run_controls missing from the config outputs -> red, not 'off' (F2)", needs(outputs=without("run_controls")), 1, "run_controls"),
     ("build off but its job was cancelled", needs(outputs=outs(build="false"), results={"build": "cancelled"}), 1, "build"),
     # the config job
     ("config job failed", needs(config="failure"), 1, "config"),

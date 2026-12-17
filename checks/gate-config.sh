@@ -37,15 +37,15 @@ if [ "$rc" -ne 0 ]; then
 fi
 rm -f "${PDIR}.err"
 # the validator's lines are exactly run_<check>=true|false; anything else is refused here too
-EXPECTED=$'run_secrets=true|false\nrun_destructive=true|false\nrun_build=true|false'
+EXPECTED=$'run_secrets=true|false\nrun_destructive=true|false\nrun_build=true|false\nrun_controls=true|false'
 n=0
 while IFS= read -r l; do
   n=$((n+1))
   case "$n:$l" in
-    1:run_secrets=true|1:run_secrets=false|2:run_destructive=true|2:run_destructive=false|3:run_build=true|3:run_build=false) ;;
+    1:run_secrets=true|1:run_secrets=false|2:run_destructive=true|2:run_destructive=false|3:run_build=true|3:run_build=false|4:run_controls=true|4:run_controls=false) ;;
     *) check_stop "the validator printed an unexpected line (expected: $(printf '%s' "$EXPECTED" | tr '\n' ' '))" ;;
   esac
 done <<<"$VALID"
-[ "$n" -eq 3 ] || check_stop "the validator printed $n lines, expected 3"
+[ "$n" -eq 4 ] || check_stop "the validator printed $n lines, expected 4"
 { printf '%s\n' "$VALID"; printf 'policy_sha=%s\n' "$PSHA"; } >> "$OUT" || check_stop "cannot write $OUT"
 echo "config: policy $PSHA"; printf '%s\n' "$VALID" | sed 's/^/config: /'
