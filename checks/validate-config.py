@@ -20,6 +20,7 @@ CHECKS = {
     "build": {"mode", "reason", "commands", "projects", "not_projects", "node", "bun", "tests"},
     "controls": {"mode", "reason", "paths", "exclude", "replacements"},
 }
+FILE_GLOB = re.compile(r"\*\.|\.(tsx|jsx|ts|js|mjs)$")   # paths of C7 are directory globs (T22 v1.2); exclude may use file patterns
 OPTIONAL = {"controls": {"mode": "off", "reason": "not configured"}}   # absent = off (T22 F1: a required key would deadlock the pin bump)
 errors = []
 def err(m): errors.append(m)
@@ -110,7 +111,10 @@ def effective(cfg):
             out["paths"] = str_list(c["paths"], w + ".paths", 1) if "paths" in c else DEFAULT_PATHS
             out["exclude"] = reasoned(c.get("exclude", []), w + ".exclude", "glob")
         if name == "controls":
-            if "paths" in c: out["paths"] = str_list(c["paths"], w + ".paths", 1)
+            if "paths" in c:
+                out["paths"] = str_list(c["paths"], w + ".paths", 1)
+                for g in out["paths"]:
+                    if FILE_GLOB.search(g): err(f"{w}.paths: '{g}' names a file pattern; paths are directory globs, not file patterns (use src/**; the check picks the extensions, and a file glob would skip .jsx)")
             elif mode == "enforce": err(f"{w}.paths is required when mode is 'enforce' (directory globs such as src/**; there is no default)")
             out["exclude"] = reasoned(c.get("exclude", []), w + ".exclude", "glob")
             rep = c.get("replacements", {})

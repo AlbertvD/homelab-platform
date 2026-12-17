@@ -26,8 +26,9 @@ Limits (not detected, by design of a text scan; the same list is printed on ever
 
 A marker 'controls-ok: <reason>' allows one tag: in a comment-only line (// or {/* */}) directly above the
 tag's first line, in a // or /* */ comment trailing on the tag's first line (as C2), or in a comment inside the
-opening tag. A marker in JSX text, in a string, or without a reason does not allow it (without a reason it is a
-problem).
+opening tag. A marker in a string, or without a reason, does not allow it (without a reason it is a problem).
+A '//' in visible JSX text on the tag's line reads as a comment (as in C2), so a marker there allows the tag;
+every added 'controls-ok:' line is listed in the run summary for the reviewer.
 Old cases: platform-old-cases/controls.txt, read from the policy dir; the key is the opening-tag text with
 whitespace collapsed, reported at the line of the '<'.
 """
@@ -252,6 +253,9 @@ def main():
     inc = [glob_rx(g) for g in cfg["paths"]]
     exc = [glob_rx(e["glob"]) for e in cfg.get("exclude", [])]
     repl = cfg.get("replacements", {})
+    for g in cfg["paths"]:   # second guard, the validator refuses these too
+        if re.search(r"\*\.|\.(tsx|jsx|ts|js|mjs)$", g):
+            print(f"COULD NOT CHECK: paths '{g}' names a file pattern; paths are directory globs, not file patterns (use src/**; the check picks the extensions)", file=sys.stderr); return 2
     r = subprocess.run(["git", "-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                        capture_output=True, env={"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/tmp")})
     if r.returncode: print("COULD NOT CHECK: git ls-files failed", file=sys.stderr); return 2
@@ -295,7 +299,9 @@ def main():
             ln, rule, name = occ[0]
             extra = len(occ) - listed
             hint = f"  -> {repl[name]}" if name in repl else ""
-            problems.append(f"{f}:{ln}: [{rule}] {txt[:140]}" + (f"  ({extra} more than the {listed} listed)" if listed else "") + hint)
+            problems.append(f"{f}:{ln}: [{rule}] {txt[:140]}" + ("..." if len(txt) > 140 else "")
+                            + (f"  ({extra} more than the {listed} listed)" if listed else "") + hint
+                            + f"\n      key (copy into platform-old-cases/controls.txt): {txt}")
     print(f"scanned {nfiles} files, {nread} tags read; hits={sum(len(v) for v in hits.values())} allowed by marker={allowed}; "
           f"hidden inputs exempt: {exempt}; by rule={dict(by_rule)}")
     for (f, txt), n in old.items():
@@ -305,7 +311,7 @@ def main():
         print(f"FAIL: {len(problems)} hand-built control(s) not allowed:", file=sys.stderr)
         for p in problems[:50]: print("  " + p, file=sys.stderr)
         print("  fix: use the component library; or for a reviewed case add 'controls-ok: <reason>' in a comment-only line directly above"
-              " the tag (or in a comment inside it); or list an existing one in platform-old-cases/controls.txt", file=sys.stderr)
+              " the tag, trailing on its line, or in a comment inside the tag; or list an existing one in platform-old-cases/controls.txt", file=sys.stderr)
         return 1
     print(f"PASS: no new hand-built controls in {nfiles} files ({sum(old.values()) if old else 0} old cases listed)")
     return 0

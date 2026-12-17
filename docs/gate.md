@@ -121,9 +121,11 @@ push run.
   place). While any old case is listed, a path containing `:` anywhere in the scanned history is refused (rename it).
 - C2: `platform-old-cases/destructive.txt`, or a `destructive-ok: <reason>` marker on the statement.
 - C7: `platform-old-cases/controls.txt` (`file<TAB>count<TAB>reason<TAB>text`; the text is the opening tag with
-  whitespace collapsed, exactly as the failure message prints it), or a `controls-ok: <reason>` marker in a
+  whitespace collapsed; the failure message prints the whole text on a `key (copy into ...)` line), or a `controls-ok: <reason>` marker in a
   comment-only line (`//` or `{/* */}`) directly above the tag, in a comment trailing on the tag's first line (as in
-  C2), or in a comment inside the opening tag. A marker in JSX text, in a string, or without a reason does not allow it.
+  C2), or in a comment inside the opening tag. A marker in a string, or without a reason, does not allow it. A `//` in
+  visible JSX text on the tag's line reads as a comment (as in C2), so a marker written there allows the tag; the
+  run summary lists every added `controls-ok:` line for the reviewer.
 - They apply **after merge**. A commit id names a commit: after a squash or rebase merge the id changes. Order:
   merge the pull request, then list the id the secret has **on the default branch** in a follow-up commit.
 - A pull request cannot list its own: the branch's copy of these files is not read.
