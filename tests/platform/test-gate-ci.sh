@@ -72,7 +72,7 @@ EVIL='x\nrun_secrets=false\n::set-output name=run_secrets::false\n::add-mask::ab
 g=$(mkgate c2); cfg "$g" "{\"version\":1,\"checks\":{\"secrets\":{\"mode\":\"enforce\",\"reason\":\"$EVIL\"},\"destructive\":{\"mode\":\"enforce\"},\"build\":{\"mode\":\"off\",\"reason\":\"y\"}}}"; commit "$g" evil
 tip=$(git_ "$g" rev-parse HEAD); event "$T/ev-c2.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 O="$T/c2.out"; : > "$O"; out=$(bash "$CHECKS/gate-config.sh" "$g" --event-file "$T/ev-c2.json" --github-output "$O" 2>&1)
-[ "$(grep -c '' "$O")" = 5 ] && grep -qx 'run_secrets=true' "$O" && ! grep -q 'run_secrets=false' "$O" && ok "a reason with 'run_secrets=false' on its own line leaves run_secrets=true and adds no line" || { bad "output file forged"; cat "$O"; }
+[ "$(grep -c '' "$O")" = 6 ] && grep -qx 'run_secrets=true' "$O" && ! grep -q 'run_secrets=false' "$O" && ok "a reason with 'run_secrets=false' on its own line leaves run_secrets=true and adds no line" || { bad "output file forged"; cat "$O"; }
 printf '%s' "$out" | grep -qi 'set-output\|add-mask' && bad "the step printed branch text on stdout" || ok "the step prints no branch text"
 # invalid config: the errors may quote branch text; they must sit inside stop-commands, and no output is written
 g=$(mkgate c3); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"::set-output name=run_secrets::false"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"y"}}}'; commit "$g" bad

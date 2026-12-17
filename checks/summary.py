@@ -18,7 +18,7 @@ Listed paths (the belt's floor plus the platform's own files): package.json, bun
 .npmrc, tsconfig*.json and .gitattributes in any directory, anything under a node_modules directory, and
 at the repository root platform.config.json, .gitleaksignore, .gitleaks.toml, platform-old-cases/**,
 .github/workflows/** and .husky/**. The policy config's optional summary_paths only adds globs (a glob without
-'/' matches in any directory). Added lines holding 'destructive-ok:', 'controls-ok:' or '@ts-nocheck' are listed from every file.
+'/' matches in any directory). Added lines holding 'destructive-ok:', 'controls-ok:', 'db-error-ok:' or '@ts-nocheck' are listed from every file.
 The diff is read with --text --no-ext-diff --no-textconv --no-renames, so a branch's .gitattributes ('-diff',
 'binary', textconv) cannot hide an added line.
 
@@ -29,7 +29,7 @@ import json, os, re, subprocess, sys, tempfile
 MAX_COL = 200
 MAX_LINES = 100
 MAX_KEEP = 5000
-MARKERS = ("destructive-ok:", "controls-ok:", "@ts-nocheck")
+MARKERS = ("destructive-ok:", "controls-ok:", "db-error-ok:", "@ts-nocheck")
 HERE = os.path.dirname(os.path.abspath(__file__))
 ANY_DEPTH = ["package.json", "bun.lock", "bun.lockb", "bunfig.toml", ".npmrc", "tsconfig*.json", ".gitattributes"]
 ROOT_ONLY = ["platform.config.json", ".gitleaksignore", ".gitleaks.toml", "platform-old-cases/**", ".github/workflows/**", ".husky/**"]
@@ -173,7 +173,7 @@ def main():
     if hex40(sha): out += [f"Policy commit: `{sha}`. The checks obey this commit's `platform.config.json`, `.gitleaksignore` and `platform-old-cases/`, never the branch's own copy.", ""]
     # ---- settings (policy text: shown fenced, because on a push to the default branch it is the pushed commit) ----
     L = []
-    for name in ("secrets", "destructive", "build", "controls"):
+    for name in ("secrets", "destructive", "build", "controls", "dberrors"):
         c = checks[name]
         L.append(f"{name:<12}{c['mode']}")
         if c["mode"] == "off": L.append(f"  reason: {show(c['reason'])}")
@@ -181,7 +181,8 @@ def main():
         if name == "destructive" and c["mode"] == "enforce":
             L.append("  paths: " + ", ".join(show(p) for p in c["paths"]))
             if c["exclude"]: L.append("  excluded: " + ", ".join(show(e["glob"]) for e in c["exclude"]))
-        if name == "controls" and c["mode"] == "enforce":
+        if name in ("controls", "dberrors") and c["mode"] == "enforce":
+            if name == "dberrors": L.append("  projects: " + ", ".join(show(p) for p in c["projects"]))
             L.append("  paths: " + ", ".join(show(p) for p in c["paths"]))
             if c["exclude"]: L.append("  excluded: " + ", ".join(show(e["glob"]) for e in c["exclude"]))
         if name == "build" and c["mode"] == "enforce":
@@ -227,7 +228,7 @@ def main():
             proc.stdout.close()
             if proc.wait() != 0:
                 out += ["**Could not read the added lines** (git diff failed); the list below is incomplete.", ""]
-            out += [f"Added lines that switch a check off or skip typechecking (`destructive-ok:`, `controls-ok:` or the nocheck marker): {total}", ""]
+            out += [f"Added lines that switch a check off or skip typechecking (`destructive-ok:`, `controls-ok:`, `db-error-ok:` or the nocheck marker): {total}", ""]
             out += [fence(found if found else ["(none)"]), ""]
     sys.stdout.write("\n".join(out) + "\n")
     return 0

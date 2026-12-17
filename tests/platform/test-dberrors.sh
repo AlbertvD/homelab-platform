@@ -146,13 +146,14 @@ p=$(mkpol plants "$(dcfg)"); out=$(bash "$CHECKS/dberrors.sh" "$PL" --policy-dir
 found "plants: typescript version and where it comes from are printed" "$T/plants.out" "typescript $TS_VER at .*node_modules/typescript"
 found "plants: the supabase packages found are printed" "$T/plants.out" "@supabase/supabase-js"
 for pl in "01 destructure-no-error" "02 error-unread" "03 console-only" "04 bare-await" "05 unawaited" "06 then-no-error" \
-          "08 result-no-error" "09 destructure-no-error" "11 empty-branch" "13 return-only" "14 bare-await" "15 console-only" \
+          "08 result-no-error" "09 destructure-no-error" "11 empty-branch" "13 return-only" "15 console-only" \
           "16 console-only" "17 destructure-no-error" "18 bare-await" "19 destructure-no-error" "20 then-no-error" "21 passed-unhandled"; do
   set -- $pl; found "plant $1 ($2) is found at line 3" "$T/plants.out" "src/p$1\\.ts:3: \\[$2\\]"
 done
+found "plant 14 (bare await in try/catch, which never runs for a database error) is found at line 4" "$T/plants.out" "src/p14\\.ts:4: \\[bare-await\\]"
 found "plant 07 (Promise.all, both results read only through .data): two sites, one per element" "$T/plants.out" "src/p07\\.ts:3: \\[promise-all:result-no-error\\].*from\\('a'\\).*"
 found "plant 07 second element" "$T/plants.out" "src/p07\\.ts:3: \\[promise-all:result-no-error\\].*from\\('b'\\)"
-found "plant 10 (untyped client) is judged by name and found" "$T/plants.out" "src/p10\\.ts:3: \\[destructure-no-error\\]"
+found "plant 10 (untyped client) is judged by name and found" "$T/plants.out" "src/p10\\.ts:4: \\[destructure-no-error\\]"
 found "plant 12 (wrapper, F3): the await of a repo function that returns a supabase result is judged" "$T/plants.out" "src/p12\\.ts:4: \\[destructure-no-error\\]"
 ! grep -qE "src/p12\.ts:2:" "$T/plants.out" && ok "plant 12: the wrapper definition itself (returned) is not a violation" || bad "plant 12: the returned builder was flagged"
 found "the count of sites judged by name is printed (F4/S9: 'N sites judged by name')" "$T/plants.out" "1 sites judged by name"
@@ -284,7 +285,7 @@ cat > "$d/src/types.d.ts" <<'EOF'
 export type Row = { id: number };
 EOF
 commit "$d"; CL="$d"
-run "clean: every clean case passes (exit 0), with exactly 19 sites judged" 0 "PASS.*sites: 19" "$d"
+run "clean: every clean case passes (exit 0), with exactly 18 sites judged" 0 "PASS.*sites: 18" "$d"
 run "clean: the excluded test file is not judged (the exclude and its reason are in the scope line)" 0 "exclude=.*\\*\\*/\\*\\.test\\.ts" "$d"
 
 echo "== C6 configured handlers"
@@ -343,8 +344,8 @@ EOF
 commit "$d"; p=$(mkpol mk3 "$(dcfg)"); bash "$CHECKS/dberrors.sh" "$d" --policy-dir "$p" > "$T/mk3.out" 2>&1; rc=$?
 [ "$rc" -eq 1 ] && ok "a marker covers one statement only; strings and inner lines do not count -> 1" || { bad "markers3 want 1 got $rc"; tail "$T/mk3.out"; }
 found "second statement is still flagged" "$T/mk3.out" "src/m3\\.ts:5: "
-found "marker in a string does not allow" "$T/mk3.out" "src/m3\\.ts:7: "
-found "marker inside a multi-line statement, not on its first line, does not allow" "$T/mk3.out" "src/m3\\.ts:8: "
+found "marker in a string does not allow (same key as line 5, so it is listed as 'also at line')" "$T/mk3.out" "src/m3\\.ts:5: .*also at line 7"
+found "marker inside a multi-line statement, not on its first line, does not allow" "$T/mk3.out" "src/m3\\.ts:10: "
 found "every marker used is listed in the run output" "$T/mk3.out" "db-error-ok: this is for the next statement only"
 
 echo "== C6 old cases (C2/C7 format: file<TAB>count<TAB>reason<TAB>key)"
