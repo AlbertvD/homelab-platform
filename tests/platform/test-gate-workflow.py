@@ -25,7 +25,7 @@ text = GATE.read_text()
 wf = yaml.safe_load(text)
 jobs = wf["jobs"]
 on = wf.get(True, wf.get("on"))   # PyYAML reads the key `on` as True
-CHECKS = ["secrets", "destructive", "build"]
+CHECKS = ["secrets", "destructive", "build", "controls"]
 
 print("== shape")
 check("only workflow_call triggers it", list(on) == ["workflow_call"])
@@ -35,10 +35,10 @@ check("no secrets: block (nothing to inherit or pass)", "secrets" not in on["wor
 check("permissions: contents: read, nothing more", wf.get("permissions") == {"contents": "read"})
 check("job ids are exactly the ones decide.py expects, plus resolve-platform, config and gate", set(jobs) == {"resolve-platform", "config", "gate", *CHECKS}, str(sorted(jobs)))
 dec = (ROOT / "checks" / "decide.py").read_text()
-check("decide.py's CHECKS list is the same three ids", re.search(r'CHECKS = \["secrets", "destructive", "build"\]', dec) is not None)
+check("decide.py's CHECKS list is the same four ids", re.search(r'CHECKS = \["secrets", "destructive", "build", "controls"\]', dec) is not None)
 check("every job runs on ${{ inputs.runner }} and nothing else", all(sq(j.get("runs-on")) == "${{inputs.runner}}" for j in jobs.values()))
 check("timeout-minutes on every job (V8-10)", all(isinstance(j.get("timeout-minutes"), int) for j in jobs.values()), str({k: j.get("timeout-minutes") for k, j in jobs.items()}))
-check("check timeouts: C1 10, C2 5, C5 20", [jobs[c].get("timeout-minutes") for c in CHECKS] == [10, 5, 20])
+check("check timeouts: C1 10, C2 5, C5 20, C7 5", [jobs[c].get("timeout-minutes") for c in CHECKS] == [10, 5, 20, 5])
 check("small timeouts on resolve-platform, config and gate", all(jobs[k].get("timeout-minutes", 999) <= 15 for k in ("resolve-platform", "config", "gate")))
 check("check jobs declare no outputs", all("outputs" not in jobs[c] for c in CHECKS))
 check("no ${{ secrets.", "${{ secrets." not in text and "${{secrets." not in text)
