@@ -271,6 +271,30 @@ t "trailing marker allows only the tag line, not the next line -> 1 at line 2" 1
 export const A = () => <button>x</button>; // controls-ok: reviewed
 export const B = () => <button>y</button>;
 EOF
+# v1.2 (3): the C2 rule is kept and declared. A "//" in visible text on the tag's line reads as a comment.
+t "limit: '// controls-ok:' in JSX text after the tag on its line allows the tag -> 0" 0 "allowed by marker=1" <<'EOF'
+export const A = () => <p><button>x</button> // controls-ok: r</p>;
+EOF
+t "limit: a JSX-text line starting with '//' above the tag allows it -> 0" 0 "allowed by marker=1" <<'EOF'
+export const A = () => (
+  <p>
+    // controls-ok: r
+    <button>x</button>
+  </p>
+);
+EOF
+t "limit: the // of a URL in visible text, then a marker word -> 0" 0 "allowed by marker=1" <<'EOF'
+export const A = () => <p><button>x</button> see http://x controls-ok: r</p>;
+EOF
+t "marker in a single-quoted string after the tag is not read -> 1" 1 "raw-control" <<'EOF'
+export const A = () => <button>x</button>; const s = '// controls-ok: r';
+EOF
+t "marker in a template string after the tag is not read -> 1" 1 "raw-control" <<'EOF'
+export const A = () => <button>x</button>; const s = `// controls-ok: r`;
+EOF
+t "the fix hint names all three marker places (above, trailing, inside)" 1 "above.*trailing.*inside the tag" <<'EOF'
+export const A = () => <button>x</button>;
+EOF
 t "a marker covers only the tag below it, not the next one -> 1 for the second" 1 "src/a.tsx:5" <<'EOF'
 export const A = () => (
   <div>
@@ -300,6 +324,27 @@ EOF
 old() { d=$(oldrepo "$1"); POLD="$T/pol-$1"; }
 K1='<button className="one" >'; K2='<button className="two" >'
 ent() { printf 'src/a.tsx\t%s\t%s\t%s\n' "$1" "${3:-legacy screen, rebuilt in plan step 9}" "$2"; }
+# v1.2 (1): the printed key is the whole normalised tag, so it can be copied into the old-case list
+d=$(mkrepo lk); mkdir -p "$d/src"; echo r > "$d/README.md"
+cat > "$d/src/a.tsx" <<'EOF'
+export const A = () => (
+  <div>
+    <button
+      type="button"
+      className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm"
+      onClick={() => doSomethingWithAVeryLongName(identifier, anotherIdentifier)}
+    >x</button>
+  </div>
+);
+EOF
+commit "$d"; mkpol lk "$CCFG" >/dev/null; mkdir -p "$T/pol-lk/platform-old-cases"
+bash "$CHECKS/controls.sh" "$d" --policy-dir "$T/pol-lk" > "$T/lk.out" 2>&1
+KEY=$(sed -n 's/^ *key (copy into platform-old-cases\/controls.txt): //p' "$T/lk.out" | head -1)
+if [ "${#KEY}" -gt 140 ]; then ok "a long tag prints its whole key (${#KEY} chars) on a 'key (copy ...)' line"; else bad "long key line missing or cut (got ${#KEY} chars)"; fi
+printf 'src/a.tsx\t1\tlegacy screen, rebuilt in plan step 9\t%s\n' "$KEY" > "$T/pol-lk/platform-old-cases/controls.txt"
+run_expect "the printed key, pasted as an old case -> 0" 0 "PASS.*1 old" bash "$CHECKS/controls.sh" "$d" --policy-dir "$T/pol-lk"
+printf 'src/a.tsx\t1\tlegacy screen, rebuilt in plan step 9\t%s\n' "${KEY:0:100}" > "$T/pol-lk/platform-old-cases/controls.txt"
+run_expect "a truncated key does not match -> 1" 1 "raw-control" bash "$CHECKS/controls.sh" "$d" --policy-dir "$T/pol-lk"
 old o1; { ent 1 "$K1"; ent 1 "$K2"; } > "$POLD/platform-old-cases/controls.txt"
 run_expect "two different multi-line buttons, each listed once -> 0 (key is the tag text, not the line)" 0 "PASS.*2 old" bash "$CHECKS/controls.sh" "$d" --policy-dir "$POLD"
 old o2; ent 1 "$K1" > "$POLD/platform-old-cases/controls.txt"
@@ -390,13 +435,20 @@ bad_ctl() {  # bad_ctl <name> <controls-json> <pattern>
 bad_ctl "controls enforce without paths" '{"mode":"enforce"}' "checks.controls.paths"
 bad_ctl "controls with an empty paths list" '{"mode":"enforce","paths":[]}' "at least 1"
 bad_ctl "controls off without a reason" '{"mode":"off"}' "reason"
+# v1.2 (2): paths are directory globs; a file glob would pick the extensions itself and hide a .jsx
+bad_ctl "controls paths as a file glob (src/**/*.tsx)" '{"mode":"enforce","paths":["src/**/*.tsx"]}' "not file patterns"
+bad_ctl "controls paths ending in .jsx" '{"mode":"enforce","paths":["src/App.jsx"]}' "not file patterns"
+bad_ctl "controls paths with *." '{"mode":"enforce","paths":["src/*.ts"]}' "not file patterns"
+bad_ctl "controls paths ending in .mjs" '{"mode":"enforce","paths":["lib/**/x.mjs"]}' "not file patterns"
+d=$(mkrepo fg); mkdir -p "$d/src"; echo 'export const a = 1;' > "$d/src/a.jsx"; commit "$d"
+run_expect "controls.py second guard: file-glob paths -> 2 (a .jsx would pass silently)" 2 "not file patterns" python3 -I "$CHECKS/controls.py" "$d" '{"mode":"enforce","paths":["src/**/*.tsx"]}' "$d"
 bad_ctl "controls with an unknown key" '{"mode":"enforce","paths":["src/**"],"extra":1}' "unknown key 'extra'"
 bad_ctl "controls exclude entry without a reason" '{"mode":"enforce","paths":["src/**"],"exclude":[{"glob":"x/**"}]}' "reason"
 bad_ctl "controls replacements not an object" '{"mode":"enforce","paths":["src/**"],"replacements":["a"]}' "replacements"
 bad_ctl "controls replacements with an empty text" '{"mode":"enforce","paths":["src/**"],"replacements":{"button":""}}' "replacements"
 bad_ctl "controls mode wrong" '{"mode":"warn","paths":["src/**"]}' "mode"
-# F11: the intended config of the first app: paths, excludes with reasons and summary_paths for the excluded places
-FH='{"version":1,"summary_paths":["src/components/ui/**","**/*.test.tsx"],"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"},"controls":{"mode":"enforce","paths":["src/**"],"exclude":[{"glob":"src/components/ui/**","reason":"the component library"},{"glob":"**/__tests__/**","reason":"tests"},{"glob":"src/test/**","reason":"test helpers"},{"glob":"**/*.test.tsx","reason":"tests"},{"glob":"**/*.spec.tsx","reason":"tests"}]}}}'
-run_expect "F11: the pilot app's intended config validates, with summary_paths" 0 "src/components/ui" V "$(mkpol fh "$FH")" --all-json
+# F11: a typical app config: paths, excludes with reasons and summary_paths for the excluded places
+APP='{"version":1,"summary_paths":["src/components/ui/**","**/*.test.tsx"],"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"},"controls":{"mode":"enforce","paths":["src/**"],"exclude":[{"glob":"src/components/ui/**","reason":"the component library"},{"glob":"**/__tests__/**","reason":"tests"},{"glob":"src/test/**","reason":"test helpers"},{"glob":"**/*.test.tsx","reason":"tests"},{"glob":"**/*.spec.tsx","reason":"tests"}]}}}'
+run_expect "F11: a typical app config validates, with summary_paths" 0 "src/components/ui" V "$(mkpol app "$APP")" --all-json
 
 summary "controls"

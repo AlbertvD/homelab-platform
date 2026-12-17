@@ -178,6 +178,12 @@ printf 'export const A = () => (\n  <div>\n    {/* controls-ok: native file pick
 event "$T/sev2b.json" "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$base\"},\"head\":{\"sha\":\"x\"}},$dflt}"
 SUM --app "$d" --policy-dir "$pol" --event-file "$T/sev2b.json" --policy-sha "$base" >"$T/s2b.md" 2>&1
 grep -qE 'src/c\.tsx:3:.*controls-ok:' "$T/s2b.md" && ok "an added controls-ok: line is listed with file:line (F2)" || { bad "controls-ok marker"; cat "$T/s2b.md"; }
+# v1.2 (3): a "//" in JSX text before the marker reads as a comment (the C2 rule); the line is listed for the reviewer
+d=$(mksum s2c); base=$(git_ "$d" rev-parse HEAD); pol=$(mkpolicy s2c "$d"); git_ "$d" checkout -q -b feature
+printf 'export const A = () => <p><button>x</button> // controls-ok: text</p>;\n' > "$d/src/d.tsx"; commit "$d" c7text
+event "$T/sev2c.json" "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$base\"},\"head\":{\"sha\":\"x\"}},$dflt}"
+SUM --app "$d" --policy-dir "$pol" --event-file "$T/sev2c.json" --policy-sha "$base" >"$T/s2c.md" 2>&1
+grep -qE 'src/d\.tsx:1:.*controls-ok:' "$T/s2c.md" && ok "a marker written in JSX text is listed in the summary like any other (v1.2 limit)" || { bad "controls-ok text marker"; cat "$T/s2c.md"; }
 grep -qE '^controls +off' "$T/s2b.md" && grep -q 'not configured' "$T/s2b.md" && ok "the settings block shows controls: off, not configured (F1)" || { bad "controls settings row"; cat "$T/s2b.md"; }
 # V8-7: a branch .gitattributes cannot hide added lines
 d=$(mksum s3); base=$(git_ "$d" rev-parse HEAD); pol=$(mkpolicy s3 "$d"); git_ "$d" checkout -q -b feature
