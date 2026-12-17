@@ -255,8 +255,21 @@ t "marker not directly above (a blank line between) -> 1" 1 "raw-control" <<'EOF
 
 export const A = () => <button>x</button>;
 EOF
-t "marker trailing on the line of the tag -> 1 (only above, or inside the tag)" 1 "raw-control" <<'EOF'
-export const A = () => <button>x</button>; // controls-ok: trailing
+t "marker trailing on the line of the tag (//) -> 0, as C2 allows" 0 "allowed by marker=1" <<'EOF'
+export const A = () => <button>x</button>; // controls-ok: reviewed, trailing
+EOF
+t "marker trailing on the line of the tag ({/* */}) -> 0" 0 "allowed by marker=1" <<'EOF'
+export const A = () => (<div>{/* controls-ok: reviewed */}<input type="file" /></div>);
+EOF
+t "trailing marker without a reason -> 1 and says so" 1 "marker without a reason" <<'EOF'
+export const A = () => <button>x</button>; // controls-ok:
+EOF
+t "marker in a string on the tag's line is not a comment -> 1" 1 "raw-control" <<'EOF'
+export const A = () => <button title="// controls-ok: in a string">x</button>;
+EOF
+t "trailing marker allows only the tag line, not the next line -> 1 at line 2" 1 "src/a.tsx:2" <<'EOF'
+export const A = () => <button>x</button>; // controls-ok: reviewed
+export const B = () => <button>y</button>;
 EOF
 t "a marker covers only the tag below it, not the next one -> 1 for the second" 1 "src/a.tsx:5" <<'EOF'
 export const A = () => (

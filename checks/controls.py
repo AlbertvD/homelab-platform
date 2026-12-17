@@ -25,8 +25,9 @@ Limits (not detected, by design of a text scan; the same list is printed on ever
   - anything outside the configured paths
 
 A marker 'controls-ok: <reason>' allows one tag: in a comment-only line (// or {/* */}) directly above the
-tag's first line, or in a // or /* */ comment inside the opening tag. A marker in JSX text, in a string, on the
-tag's own line after code, or without a reason does not allow it (without a reason it is a problem).
+tag's first line, in a // or /* */ comment trailing on the tag's first line (as C2), or in a comment inside the
+opening tag. A marker in JSX text, in a string, or without a reason does not allow it (without a reason it is a
+problem).
 Old cases: platform-old-cases/controls.txt, read from the policy dir; the key is the opening-tag text with
 whitespace collapsed, reported at the line of the '<'.
 """
@@ -150,6 +151,21 @@ def marker_reason(comment):
     return re.sub(r"\*/\s*\}?\s*$", "", r).strip()
 
 
+def trailing_comment(line):
+    """The // or /* comment that starts on this line outside a quote, or None. An unclosed quote (an apostrophe in
+    JSX text) gives None: better to miss a marker than to read one inside text."""
+    q, i = None, 0
+    while i < len(line):
+        c = line[i]
+        if q:
+            if c == "\\": i += 2; continue
+            if c == q: q = None
+        elif c in "'\"`": q = c
+        elif line.startswith(("//", "/*"), i): return line[i:]
+        i += 1
+    return None
+
+
 def glob_rx(g):
     out, i = "", 0
     while i < len(g):
@@ -186,7 +202,8 @@ def scan_text(f, text, tag_file):
     line_of = lambda pos: bisect.bisect_right(starts, pos)
     hits, problems, allowed, exempt, nread = [], [], 0, 0, 0
     # markers: comment-only lines (valid above a tag) and every marker without a reason
-    above = {}   # line number -> reason ("" none)
+    above = {}   # line number -> reason ("" none): comment-only lines, valid above a tag
+    trail = {}   # line number -> reason: a comment after code on the line, valid for a tag starting on it (as C2)
     for ln, l in enumerate(lines, 1):
         s = l.strip()
         if s.startswith(("//", "/*", "{/*")):
@@ -194,6 +211,11 @@ def scan_text(f, text, tag_file):
             if r is None: continue
             if r == "": problems.append(f"{f}:{ln}: 'controls-ok:' marker without a reason")
             else: above[ln] = r
+        elif "controls-ok:" in l:
+            c = trailing_comment(l)
+            r = marker_reason(c) if c else None
+            if r == "": problems.append(f"{f}:{ln}: 'controls-ok:' marker without a reason")
+            elif r: trail[ln] = r
     if tag_file:
         for m in TAG_RE.finditer(text):
             name, pos = m.group(1), m.start()
@@ -215,11 +237,11 @@ def scan_text(f, text, tag_file):
                 r = marker_reason(ctext)
                 if r == "": problems.append(f"{f}:{line_of(off)}: 'controls-ok:' marker without a reason")
                 elif r: in_tag.append(r)
-            if in_tag or ln - 1 in above: allowed += 1; continue
+            if in_tag or ln - 1 in above or ln in trail: allowed += 1; continue
             hits.append((ln, rule, name, ttxt))
     for m in CE_RE.finditer(text):
         ln = line_of(m.start())
-        if ln - 1 in above: allowed += 1; continue
+        if ln - 1 in above or ln in trail: allowed += 1; continue
         hits.append((ln, "create-element", m.group(2), norm(m.group(0))))
     return hits, problems, allowed, exempt, nread
 

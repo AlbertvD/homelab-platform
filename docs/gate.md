@@ -122,8 +122,8 @@ push run.
 - C2: `platform-old-cases/destructive.txt`, or a `destructive-ok: <reason>` marker on the statement.
 - C7: `platform-old-cases/controls.txt` (`file<TAB>count<TAB>reason<TAB>text`; the text is the opening tag with
   whitespace collapsed, exactly as the failure message prints it), or a `controls-ok: <reason>` marker in a
-  comment-only line (`//` or `{/* */}`) directly above the tag, or in a comment inside the opening tag. A marker in
-  JSX text, in a string, trailing after code, or without a reason does not allow it.
+  comment-only line (`//` or `{/* */}`) directly above the tag, in a comment trailing on the tag's first line (as in
+  C2), or in a comment inside the opening tag. A marker in JSX text, in a string, or without a reason does not allow it.
 - They apply **after merge**. A commit id names a commit: after a squash or rebase merge the id changes. Order:
   merge the pull request, then list the id the secret has **on the default branch** in a follow-up commit.
 - A pull request cannot list its own: the branch's copy of these files is not read.
