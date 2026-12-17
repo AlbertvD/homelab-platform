@@ -1,6 +1,6 @@
 # Three roles
 
-Approved by the owner on 2026-12-14; rewritten and approved on 2026-12-15 after steps 0 and 1 (rules that were never used merged or dropped, two gaps closed; rules 5, 14 and 15 worded for any plan).
+Approved by the owner on 2026-12-14; rewritten and approved on 2026-12-15 after steps 0 and 1 (rules that were never used merged or dropped, two gaps closed; rules 5, 14 and 15 worded for any plan); tweaked and approved on 2026-12-17 after steps 2 to 3b (rules 4, 7, 12 and 14; rule 16 added).
 How the roles pass work to each other: [handoff.md](handoff.md).
 
 ## Roles
@@ -11,10 +11,10 @@ How the roles pass work to each other: [handoff.md](handoff.md).
 
 ## Director
 
-4. **Before every plan and every brief:** first survey how the owner's other repos and services already solve the same thing, and take what works; then check the live facts. Put the goal, the assumptions and what was surveyed to the owner in two or three sentences. Design starts after the answer.
+4. **Before every plan and every brief:** first survey how the owner's other repos and services already solve the same thing, and take what works; then check the live facts. Every number in a brief names the command that produced it, so the reviewer can rerun it; a search that finds 0 is first shown to find a known case. Put the goal, the assumptions and what was surveyed to the owner in two or three sentences. Design starts after the answer.
 5. **Every brief names the step of the owner's current plan that it serves.** Work outside that plan goes to the owner first.
 6. **Every brief is reviewed before building.** For risky work the reviewer also answers: is there a simpler safe way?
-7. **A statement to the owner about what a change will do on a live system** is labelled checked or unchecked. For a deploy or a database change it goes to the reviewer first.
+7. **A statement to the owner about what a change will do on a live system** is labelled checked or unchecked. For a deploy, a database change or a change to a machine or server, it goes to the reviewer first.
 8. **Answer every flag:** accept, reject with a reason, or save for later. At most two rounds per point and two "fix first" verdicts per task; then decide, or make the task smaller or split it.
 9. **A new finding becomes a new task**, unless the current change causes it or makes it worse.
 
@@ -25,10 +25,11 @@ How the roles pass work to each other: [handoff.md](handoff.md).
 
 ## Reviewer
 
-12. **Write findings with proof before talking to the builder.** No code and no suggested fixes during the build. Check the whole change against the latest brief. Code changed after the review, by anyone, goes back to the reviewer.
+12. **Write findings with proof before talking to the builder.** No code and no suggested fixes during the build. Check the whole change against the latest brief. Rerun the checks where they will really run (CI's environment variables, Linux) as well as on the Mac. Code changed after the review, by anyone, goes back to the reviewer.
 
 ## Process
 
 13. **Clear the builder and reviewer between tasks**, and before a fresh final review.
-14. **One record per task:** brief versions, review rounds, who found what, where the fault was, and time from brief to approval (from file dates). If cost still cannot be measured by the next review of these rules, drop this rule.
+14. **One record per task, one fixed line:** brief versions, review rounds, faults (who found what, and whose it was), and the cost shown in the builder's and reviewer's panes.
 15. **The owner reviews these rules at the end of each plan** (the current one: at its decision step). A rule that was not used by then is dropped.
+16. **The builder does the surveys; the reviewer judges them in the design review.** While one of them works, the other takes the next survey or task.
