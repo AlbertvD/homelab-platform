@@ -54,8 +54,8 @@ WT="$WTPARENT/tree"
 clean_env git -C "$REPO" worktree add -q --detach "$WT" HEAD >/dev/null 2>&1 || { WT=""; check_stop "cannot make a temporary worktree of HEAD (does the repo have a commit?)"; }
 
 WORST=0; SUMMARY=""
-for c in secrets destructive build; do
-  case "$c" in secrets) script=secrets.sh ;; destructive) script=destructive.sh ;; build) script=build.sh ;; esac
+for c in secrets destructive build controls; do
+  case "$c" in secrets) script=secrets.sh ;; destructive) script=destructive.sh ;; build) script=build.sh ;; controls) script=controls.sh ;; esac
   if printf '%s\n' "$CONF" | grep -qx "run.$c=true"; then
     echo; echo "== $c"
     bash "$CHECKS_DIR/$script" "$WT" --policy-dir "$PDIR"; rc=$?

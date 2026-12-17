@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What each check job runs: one check, under the policy the config job decided on.
 #
-# Usage: checks/gate-run.sh <secrets|destructive|build> <app-dir> --event-file <event.json> --expect <policy-sha>
+# Usage: checks/gate-run.sh <secrets|destructive|build|controls> <app-dir> --event-file <event.json> --expect <policy-sha>
 # policy.sh --expect: if the policy commit is not the one the config job saw (main moved), exit 2 before any check.
 # The check runs with --must-run (a policy that says 'off' is exit 2, never SKIPPED). Its output is printed between
 # '::stop-commands::<random token>' and the line that resumes commands, so text from the branch (file names,
@@ -9,7 +9,7 @@
 set -u
 source "$(dirname "$0")/lib/common.sh"
 WHICH="${1:-}"; [ $# -gt 0 ] && shift
-case "$WHICH" in secrets|destructive|build) ;; *) check_stop "usage: gate-run.sh <secrets|destructive|build> <app-dir> --event-file <json> --expect <sha> (check '$WHICH' is not one of them)" ;; esac
+case "$WHICH" in secrets|destructive|build|controls) ;; *) check_stop "usage: gate-run.sh <secrets|destructive|build|controls> <app-dir> --event-file <json> --expect <sha> (check '$WHICH' is not one of them)" ;; esac
 APP=""; EVENT=""; EXPECT=""
 while [ $# -gt 0 ]; do
   case "$1" in

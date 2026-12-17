@@ -89,6 +89,12 @@ export const A = () => (
     onClick={g}>x</div>
 );
 EOF
+t "F5 plant (no handler in the first prop): onFocus arrow, then onClick on the next line -> 1" 1 "handler-on-element" <<'EOF'
+export const A = () => (
+  <div onFocus={e => f(e)}
+    onClick={g}>x</div>
+);
+EOF
 t "F5: '>' inside a quoted attribute does not end the tag -> 1" 1 "handler-on-element" <<'EOF'
 export const A = () => <div title="a>b" onClick={g}>x</div>;
 EOF
@@ -279,7 +285,7 @@ export const A = () => (
 EOF
   commit "$d"; mkpol "$1" "$CCFG" >/dev/null; mkdir -p "$T/pol-$1/platform-old-cases"; echo "$d"; }
 old() { d=$(oldrepo "$1"); POLD="$T/pol-$1"; }
-K1='<button className="one">'; K2='<button className="two">'
+K1='<button className="one" >'; K2='<button className="two" >'
 ent() { printf 'src/a.tsx\t%s\t%s\t%s\n' "$1" "${3:-legacy screen, rebuilt in plan step 9}" "$2"; }
 old o1; { ent 1 "$K1"; ent 1 "$K2"; } > "$POLD/platform-old-cases/controls.txt"
 run_expect "two different multi-line buttons, each listed once -> 0 (key is the tag text, not the line)" 0 "PASS.*2 old" bash "$CHECKS/controls.sh" "$d" --policy-dir "$POLD"
@@ -364,7 +370,10 @@ run_expect "--check controls --json gives paths, exclude and replacements" 0 '"r
 run_expect "--block has a C7 line" 0 "C7" V "$p" --block
 run_expect "--block of an absent C7 says not configured" 0 "C7.*OFF.*not configured" V "$(mkpol vb "$CFG_ALL")" --block
 bad_ctl() {  # bad_ctl <name> <controls-json> <pattern>
-  run_expect "$1 -> 2" 2 "$3" V "$(mkpol "vc$((N=N+1))" "{\"version\":1,\"checks\":{\"secrets\":{\"mode\":\"enforce\"},\"destructive\":{\"mode\":\"enforce\"},\"build\":{\"mode\":\"off\",\"reason\":\"x\"},\"controls\":$2}}")" --github-output; }
+  local j pd; N=$((N+1))
+  j="{\"version\":1,\"checks\":{\"secrets\":{\"mode\":\"enforce\"},\"destructive\":{\"mode\":\"enforce\"},\"build\":{\"mode\":\"off\",\"reason\":\"x\"},\"controls\":$2}}"
+  pd=$(mkpol "vc$N" "$j")
+  run_expect "$1 -> 2" 2 "$3" V "$pd" --github-output; }
 bad_ctl "controls enforce without paths" '{"mode":"enforce"}' "checks.controls.paths"
 bad_ctl "controls with an empty paths list" '{"mode":"enforce","paths":[]}' "at least 1"
 bad_ctl "controls off without a reason" '{"mode":"off"}' "reason"

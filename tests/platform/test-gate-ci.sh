@@ -114,11 +114,11 @@ CTL='{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"
 g=$(mkgate r4); cfg "$g" "$CTL"; mkdir -p "$g/src"; echo 'export const A = () => <Button>x</Button>;' > "$g/src/a.tsx"; commit "$g" ctl; tip=$(git_ "$g" rev-parse HEAD)
 event "$T/ev-r4.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 run_expect "clean push to main, C7 -> 0" 0 "PASS" bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r4.json" --expect "$tip"
-echo 'export const B = () => <button>::set-output name=x::y</button>;' > "$g/src/b.tsx"; commit "$g" plant; tip=$(git_ "$g" rev-parse HEAD)
+echo 'export const B = () => <button title="::set-output name=x::y">z</button>;' > "$g/src/b.tsx"; commit "$g" plant; tip=$(git_ "$g" rev-parse HEAD)
 event "$T/ev-r5.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 run_expect "planted <button>, C7 -> 1" 1 "raw-control" bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r5.json" --expect "$tip"
 out=$(bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r5.json" --expect "$tip" 2>&1)
-printf '%s\n' "$out" | awk '/^::stop-commands::/{s=1} /^::set-output/{ if(!s) bad=1 } /^::[0-9a-f]{32}::$/{s=0} END{exit bad}' && printf '%s' "$out" | grep -q 'set-output name=x' && ok "C7: matched tag text is printed only inside ::stop-commands::" || bad "C7 output outside stop-commands"
+printf '%s\n' "$out" | awk '/^::stop-commands::/{a=NR} /set-output name=x/{b=NR} /^::[0-9a-f]+::$/{c=NR} END{exit !(a && b && c && a<b && b<c)}' && ok "C7: matched tag text is printed only inside ::stop-commands::" || bad "C7 output outside stop-commands"
 g=$(mkgate r6); tip=$(git_ "$g" rev-parse origin/main); event "$T/ev-r6.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 run_expect "C7 not configured but the job was started (--must-run) -> 2, never SKIPPED" 2 "must|expected|off" bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r6.json" --expect "$tip"
 # merged 'off' (D1): the pushed commit is the policy, but a job the config job expected to run finds 'off' -> 2
