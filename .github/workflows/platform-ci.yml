@@ -26,9 +26,15 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      # pipx leaves the system Python, which the tests use, as it is.
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+      # The semgrep of checks/tools.tsv, in its own venv, every package checked by hash.
       - name: Install Semgrep
-        run: pipx install semgrep==1.188.0
+        run: |
+          bash checks/install-semgrep.sh "$RUNNER_TEMP/semgrep-venv" > "$RUNNER_TEMP/install-semgrep.out"
+          cat "$RUNNER_TEMP/install-semgrep.out"
+          tail -1 "$RUNNER_TEMP/install-semgrep.out" >> "$GITHUB_PATH"
       - name: Run eval self-tests
         run: make test-platform
 

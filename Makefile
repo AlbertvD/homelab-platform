@@ -15,7 +15,9 @@ test-platform: ## Run self-tests for eval scripts and workflows
 	@bash tests/platform/test-evals.sh
 	@python3 tests/platform/check-workflow-versions.py
 	@bash tests/platform/test-semgrep-scan.sh
+	@bash tests/platform/test-tools.sh
 	@bash tests/platform/test-checks.sh
+	@bash tests/platform/test-git-attrs.sh
 	@bash tests/platform/test-controls.sh
 	@bash tests/platform/test-dberrors.sh
 	@bash tests/platform/test-gate-local.sh

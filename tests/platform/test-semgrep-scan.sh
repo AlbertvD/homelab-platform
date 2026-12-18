@@ -12,6 +12,8 @@ set -euo pipefail
 PLATFORM_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 SCAN="$PLATFORM_DIR/evals/semgrep-scan.sh"
 FIXTURES="$PLATFORM_DIR/tests/platform/fixtures/semgrep"
+ROW_VERSION="$(awk -F'\t' '$1=="semgrep" && $3=="pypi-linux-x64" {print $2; exit}' "$PLATFORM_DIR/checks/tools.tsv")"
+[[ -n "$ROW_VERSION" ]] || { echo "FAIL: no semgrep row in checks/tools.tsv"; exit 1; }
 
 PASS=0
 FAIL=0
@@ -145,11 +147,16 @@ if ! command -v semgrep >/dev/null; then
     exit 1
   fi
   echo ""
-  echo "!!! SKIPPED: the tests with the real semgrep. It is not installed (CI uses 1.188.0)."
+  echo "!!! SKIPPED: the tests with the real semgrep. It is not installed (checks/tools.tsv says $ROW_VERSION)."
   echo ""
 else
   REAL="$(command -v semgrep)"
-  echo "semgrep $("$REAL" --version | tail -1)"
+  HAVE_VERSION="$("$REAL" --version | tail -1)"
+  echo "semgrep $HAVE_VERSION"
+  if [[ "$HAVE_VERSION" != "$ROW_VERSION" ]]; then
+    echo "!!! the semgrep on PATH ($REAL) is $HAVE_VERSION, checks/tools.tsv says $ROW_VERSION"
+    if [[ -n "${CI:-}" ]]; then echo "FAIL: on CI the semgrep must be the row's"; exit 1; fi
+  fi
 
   scan error
   check "a known ERROR is found" green 1
