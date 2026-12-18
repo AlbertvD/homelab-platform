@@ -56,7 +56,7 @@ IFS=$'\t' read -r _ SV _ SURL SSHA SLOCK <<<"$(srow)"
 LOCK="$ROOT/$LOCK_REL"
 grep -qE "^semgrep==$SV( |\\\\|$)" "$LOCK" && ok "the lock pins semgrep==$SV (the row's version)" || bad "lock does not pin semgrep==$SV"
 awk -v want="$SSHA" '/^semgrep==/{f=1;next} f&&/^[^ ]/{f=0} f&&index($0,"--hash=sha256:" want){hit=1} END{exit !hit}' "$LOCK" && ok "the lock lists the row's wheel sha256 among semgrep's hashes" || bad "wheel sha256 is not in the lock"
-[ "$(grep -c '^[A-Za-z0-9._-]*==' "$LOCK")" -gt 10 ] && ! grep -E '^[A-Za-z0-9._-]+==' "$LOCK" | while read -r l; do grep -q -- '--hash' <<<"$l" && continue; done | grep -q . && ok "the lock pins its dependencies" || bad "the lock has no pinned dependencies"
+[ "$(grep -c '^[A-Za-z0-9._-]*==' "$LOCK")" -gt 10 ] && [ "$(grep -c '^[A-Za-z0-9._-]*==' "$LOCK")" -eq "$(awk '/^[A-Za-z0-9._-]+==/{p=1} /--hash=sha256:/&&p{n++; p=0} END{print n+0}' "$LOCK")" ] && ok "the lock pins its dependencies" || bad "the lock has no pinned dependencies"
 awk '/^[A-Za-z0-9._-]+==/{if(p&&!h)bad=1; p=1; h=0} /--hash=sha256:/{h=1} END{if(p&&!h)bad=1; exit bad}' "$LOCK" && ok "every pinned package has at least one hash" || bad "a package in the lock has no hash"
 grep -qE -- '--only-binary :all:|--only-binary=:all:' "$LOCK" && ok "the lock header records --only-binary :all:" || bad "lock header lacks --only-binary :all:"
 grep -qE 'x86_64-manylinux_2_34' "$LOCK" && ok "the lock header records the platform" || bad "lock header lacks the platform"
@@ -133,17 +133,35 @@ before=$(cat "$UT/checks/tools.tsv"); sut 9.9.9 >/dev/null 2>&1; rc=$?
 { [ $rc -eq 2 ] && [ "$(cat "$UT/checks/tools.tsv")" = "$before" ]; } && ok "update semgrep: two manylinux x86_64 wheels -> 2 (never a guess)" || bad "ambiguous wheels (rc=$rc)"
 
 echo "== no second source of a semgrep version"
-SCOPE=(.github checks evals hooks scripts tests scaffold templates examples)
+SCOPE=(.github checks evals hooks scripts tests scaffold templates examples Makefile)
 scan_second_source() {  # scan_second_source <root>: prints every hard-coded semgrep version
   local r="$1" d files=()
-  for d in "${SCOPE[@]}"; do [ -d "$r/$d" ] && files+=("$d"); done
+  for d in "${SCOPE[@]}"; do [ -e "$r/$d" ] && files+=("$d"); done
   ( cd "$r" && grep -rnE --exclude=tools.tsv --exclude=semgrep-requirements.txt --exclude=test-tools.sh \
-      -e 'semgrep[=@ ]+[0-9]' -e 'semgrep==[0-9]' -e "$SV" "${files[@]}" 2>/dev/null )
+      -i -e 'semgrep[a-z_]*["'"'"']?[[:space:]]*[=@:~<>!]*[[:space:]]*["'"'"']?v?[0-9]+\.[0-9]+' -e "$SV" "${files[@]}" 2>/dev/null )
 }
 hits=$(scan_second_source "$ROOT"); [ -z "$hits" ] && ok "no workflow or script hard-codes a semgrep version (scope: ${SCOPE[*]})" || { bad "hard-coded semgrep version"; echo "$hits" | sed 's/^/       /'; }
 mkdir -p "$T/ss/.github/workflows" "$T/ss/tests"; echo "run: pip install semgrep==1.2.3" > "$T/ss/.github/workflows/x.yml"
 [ -n "$(scan_second_source "$T/ss")" ] && ok "the scan catches 'semgrep==1.2.3'" || bad "scan misses semgrep=="
 echo "# 1.188.0 needs 3.10" > "$T/ss/.github/workflows/x.yml"; [ -n "$(scan_second_source "$T/ss")" ] && ok "the scan catches the bare current version string" || bad "scan misses the bare version"
+# the forms the first pattern missed (review T25-final point 3); each in a workflow, and once in the root Makefile
+while IFS='|' read -r label line; do
+  echo "$line" > "$T/ss/.github/workflows/x.yml"; rm -f "$T/ss/Makefile"
+  [ -n "$(scan_second_source "$T/ss")" ] && ok "the scan catches $label" || bad "scan misses $label"
+done <<'MUT'
+a range, pip install 'semgrep>=1.150'|run: pip install 'semgrep>=1.150'
+a compatible release, semgrep~=1.189|run: pip install semgrep~=1.189
+an image tag, semgrep/semgrep:1.189.0|image: semgrep/semgrep:1.189.0
+an env var, SEMGREP_VERSION=1.189.0|SEMGREP_VERSION=1.189.0
+an env var in upper and lower case, Semgrep_Version: 1.189.0|Semgrep_Version: 1.189.0
+a uv tool pin, semgrep@1.189.0|run: uv tool install semgrep@1.189.0
+pipx with quotes, 'semgrep==1.188.0'|run: pipx install 'semgrep==1.188.0'
+MUT
+echo "semgrep:" > "$T/ss/.github/workflows/x.yml"; echo "	pip install semgrep==1.2.3" > "$T/ss/Makefile"
+[ -n "$(scan_second_source "$T/ss")" ] && ok "the scan reads the root Makefile" || bad "scan misses the Makefile"
+echo "run: semgrep scan --config auto" > "$T/ss/.github/workflows/x.yml"; echo "	semgrep --version" > "$T/ss/Makefile"
+[ -z "$(scan_second_source "$T/ss")" ] && ok "the scan ignores semgrep without a version (control)" || bad "scan flags a command without a version"
+rm -f "$T/ss/Makefile"
 
 echo "== C1 stops on a git below the row's minimum"
 GMIN=${GV#>=}
@@ -156,6 +174,10 @@ mkgit g-apple "999.54.0 (Apple Git-157)"; gv g-apple >/dev/null; [ $? -eq 0 ] &&
 mkgit g-apple2 "2.54.0 (Apple Git-157)"; gv g-apple2 2.46 >/dev/null; [ $? -eq 0 ] && ok "'2.54.0 (Apple Git-157)' >= 2.46" || bad "Apple Git 2.54.0"
 mkgit g-rc "2.46.0.rc0";                gv g-rc 2.46 >/dev/null; [ $? -eq 0 ] && ok "'2.46.0.rc0' parses as 2.46.0 (>= 2.46)" || bad "rc version"
 mkgit g-245 "2.45.2";                   out=$(gv g-245 2.46); rc=$?; [ $rc -eq 2 ] && ok "2.45.2 < 2.46 -> 2" || bad "2.45.2 vs 2.46 (rc=$rc)"
+[ "$GMIN" = "2.41" ] && ok "the git row's minimum is 2.41 (GIT_ATTR_SOURCE arrived in 2.41.0)" || bad "git minimum is $GMIN, not 2.41"
+mkgit g-240 "2.40.0";                   out=$(gv g-240); rc=$?; { [ $rc -eq 2 ] && echo "$out" | grep -q "2.40.0 is older than 2.41"; } && ok "git 2.40.0 -> COULD NOT CHECK (2), names 2.41" || bad "2.40.0 accepted (rc=$rc)"
+mkgit g-241 "2.41.0";                   gv g-241 >/dev/null; [ $? -eq 0 ] && ok "git 2.41.0 passes" || bad "2.41.0 refused"
+grep -rnE 'git 2\.40|2\.42-2\.45|2\.42 to' "$ROOT/checks" "$ROOT/docs/gate.md" | grep -q . && bad "a stale git 2.40 / 2.42-2.45 remains" || ok "no stale git 2.40 or 2.42-2.45 in checks/ or docs/gate.md"
 mkgit g-same "$GMIN.0";                 gv g-same >/dev/null; [ $? -eq 0 ] && ok "exactly the minimum passes" || bad "the minimum itself"
 printf '#!/bin/sh\necho "not a version"\n' > "$T/g-junk"; chmod +x "$T/g-junk"; gv g-junk >/dev/null; [ $? -eq 2 ] && ok "an unparsable git --version -> 2" || bad "junk version"
 # the real check runs the /usr/bin git through clean_env, and secrets.sh calls it before anything else
@@ -187,6 +209,9 @@ for wf in semgrep.yml platform-ci.yml; do
   grep -q 'actions/setup-python' "$f" && grep -q "python-version: '3.13'" "$f" && ok "$wf pins Python 3.13 (the version the lock is proven on)" || bad "$wf does not pin Python 3.13"
 done
 awk '/Install Semgrep/{i=NR} /Checkout homelab-platform for the scan script/{c=NR} END{exit !(c&&i&&i>c)}' "$ROOT/.github/workflows/semgrep.yml" && ok "semgrep.yml installs after the .platform checkout" || bad "semgrep.yml installs before .platform is checked out"
+pc="$ROOT/.github/workflows/platform-ci.yml"
+grep -q 'id: py' "$pc" && grep -q 'update-environment: false' "$pc" && grep -q 'steps.py.outputs.python-path' "$pc" && ok "platform-ci.yml: setup-python does not replace the system python3 (id: py, update-environment: false, PATH for the install only)" || bad "platform-ci.yml setup-python replaces the system python3"
+grep -q 'system python3' "$pc" && ok "platform-ci.yml says why (the self-tests use the system python3, which has PyYAML)" || bad "platform-ci.yml lacks the reason comment"
 grep -q '\.platform/checks/install-semgrep.sh' "$ROOT/.github/workflows/semgrep.yml" && ok "semgrep.yml reads .platform/checks" || bad "semgrep.yml does not use .platform/checks"
 grep -q 'tools.tsv' "$ROOT/docs/gate.md" && grep -q 'pypi-linux-x64' "$ROOT/docs/gate.md" && grep -q 'system' "$ROOT/docs/gate.md" && ok "docs/gate.md describes tools.tsv and both new row kinds" || bad "docs/gate.md lacks the tools.tsv section"
 

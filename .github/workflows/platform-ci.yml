@@ -26,13 +26,17 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      # update-environment: false keeps the runner's system python3 first on PATH: the self-tests use it, and it has
+      # PyYAML. This Python is for the Semgrep install only.
+      - id: py
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.13'
+          update-environment: false
       # The semgrep of checks/tools.tsv, in its own venv, every package checked by hash.
       - name: Install Semgrep
         run: |
-          bash checks/install-semgrep.sh "$RUNNER_TEMP/semgrep-venv" > "$RUNNER_TEMP/install-semgrep.out"
+          PATH="$(dirname "${{ steps.py.outputs.python-path }}"):$PATH" bash checks/install-semgrep.sh "$RUNNER_TEMP/semgrep-venv" > "$RUNNER_TEMP/install-semgrep.out"
           cat "$RUNNER_TEMP/install-semgrep.out"
           tail -1 "$RUNNER_TEMP/install-semgrep.out" >> "$GITHUB_PATH"
       - name: Run eval self-tests

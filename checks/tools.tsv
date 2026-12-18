@@ -17,4 +17,4 @@ node	24.14.0	darwin-arm64	https://nodejs.org/dist/v24.14.0/node-v24.14.0-darwin-
 bun	1.3.10	linux-x64	https://github.com/oven-sh/bun/releases/download/bun-v1.3.10/bun-linux-x64.zip	f57bc0187e39623de716ba3a389fda5486b2d7be7131a980ba54dc7b733d2e08	bun-linux-x64/bun
 bun	1.3.10	darwin-arm64	https://github.com/oven-sh/bun/releases/download/bun-v1.3.10/bun-darwin-aarch64.zip	82034e87c9d9b4398ea619aee2eed5d2a68c8157e9a6ae2d1052d84d533ccd8d	bun-darwin-aarch64/bun
 semgrep	1.188.0	pypi-linux-x64	https://files.pythonhosted.org/packages/ed/65/715c17c2935bb772091052a06addcf49988391eaebb6bf3375fb4ad41fe7/semgrep-1.188.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_x86_64.whl	3f735055464fd2d3737b479d4e965d47e93803c59c872678efce552e84c69d9f	checks/semgrep-requirements.txt
-git	>=2.40	system	-	-	-
+git	>=2.41	system	-	-	-

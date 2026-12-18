@@ -55,7 +55,7 @@ fi
 
 # Scan a fresh bare copy of HEAD's history, not the checkout: git applies .gitattributes (binary, -diff,
 # textconv) of a work tree to 'git log -p', which would hide content from gitleaks (review F1). A bare
-# repo ignores committed attributes on most gits, but 2.42-2.45 read them from HEAD, so every git on the mirror also gets
+# repo ignores committed attributes on most gits, but 2.43 to 2.45.2 read them from HEAD, so every git on the mirror also gets
 # an empty attribute source (GIT_ATTR_SOURCE, below). HOME is a temp dir so no user-level attributes apply either.
 # -m shows the diff of merge commits (F2). gitleaks runs in a fresh dir (see GLWD), so the only ignore file it can read
 # is the policy's .gitleaksignore whose reasons were checked above (F7, 6-1).
@@ -77,8 +77,8 @@ echo "scope: $NALLOW allow entries from the policy config; extra platform rules:
 OUT=$(mktemp "$WORK/gl.XXXXXX"); trap 'rm -rf "$TOOLDIR" "$OUT" "$OUT.log"' EXIT
 HEADSHA=$(git_ rev-parse HEAD) || check_stop "cannot resolve HEAD"
 MIRROR="$TOOLDIR/mirror.git"; mkdir -p "$TOOLDIR/home"
-# An attribute source that cannot carry attributes: gits 2.42-2.45 read .gitattributes from HEAD in a bare repo, so
-# '* -diff' would hide diffs. GIT_ATTR_SOURCE (git 2.40) is inherited by the git that gitleaks starts itself.
+# An attribute source that cannot carry attributes: gits 2.43 to 2.45.2 read .gitattributes from HEAD in a bare repo, so
+# '* -diff' would hide diffs. GIT_ATTR_SOURCE (git 2.41) is inherited by the git that gitleaks starts itself.
 EMPTY_TREE=$(clean_env git hash-object -t tree /dev/null) || check_stop "cannot make the empty tree id"
 clean_env git init -q --bare "$MIRROR" || check_stop "cannot create scan copy"
 clean_env git -C "$MIRROR" fetch -q --no-tags "$REPO" "+${HEADSHA}:refs/scan/head" || check_stop "cannot copy history for scanning"

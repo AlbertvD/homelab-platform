@@ -327,6 +327,7 @@ printf '%s  gitleaks_9.9.5_linux_x64.tar.gz.sbom\n%s  gitleaks_9.9.5_darwin_arm6
 mktools; before=$(cat "$UT/tools.tsv"); ut gitleaks 9.9.5 >/dev/null 2>&1; rc=$?
 { [ $rc -eq 2 ] && [ "$(cat "$UT/tools.tsv")" = "$before" ]; } && ok "update: only an exact file name counts (a .sbom entry is not the archive) -> 2" || bad "name match must be exact (rc=$rc)"
 mktools; ut nosuchtool 1.2.3 >/dev/null 2>&1; [ $? -eq 2 ] && ok "update: unknown tool -> 2" || bad "unknown tool"
+mktools; out=$(ut git 2.47.0 2>&1); rc=$?; { [ $rc -eq 2 ] && echo "$out" | grep -q "edited by hand"; } && ok "update: git -> 2, says the git row is edited by hand" || bad "update git message (rc=$rc)"
 mktools; ut gitleaks latest >/dev/null 2>&1; [ $? -eq 2 ] && ok "update: version 'latest' -> 2" || bad "non-numeric version"
 mktools; before=$(cat "$UT/tools.tsv"); UT_TESTCMD=false ut gitleaks 9.9.9 >/dev/null 2>&1; rc=$?
 { [ $rc -eq 1 ] && [ "$(cat "$UT/tools.tsv")" = "$before" ]; } && ok "update: self-tests fail with the new rows -> 1, old rows restored" || bad "self-test failure must restore (rc=$rc)"

@@ -15,7 +15,7 @@ clean_env() {
     LANG=C TMPDIR="${TMPDIR:-/tmp}" "$@"
 }
 
-# C1 needs a git that knows --attr-source / GIT_ATTR_SOURCE (git 2.40). The minimum is the git row of tools.tsv
+# C1 needs a git that knows --attr-source / GIT_ATTR_SOURCE (git 2.41). The minimum is the git row of tools.tsv
 # (CHECKS_TOOLS_FILE overrides the file). The version is read from the git C1 really runs: clean_env git, i.e. the
 # /usr/bin git, not the caller's PATH git. CHECKS_GIT_VERSION_CMD replaces the program (tests). Exit 2 below it.
 # 'git version 2.54.0 (Apple Git-157)' and '2.46.0.rc0' both parse as X.Y[.Z]; compared with sort -V.
@@ -30,7 +30,7 @@ require_git_min() {
   have=$(printf '%s\n' "$txt" | sed -n 's/^git version \([0-9][0-9]*\.[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\).*/\1/p' | head -1)
   [ -n "$have" ] || check_stop "cannot read the git version from: $txt"
   [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -1)" = "$min" ] \
-    || check_stop "git $have is older than $min (tools.tsv); C1 needs --attr-source (git 2.40) to read history without .gitattributes"
+    || check_stop "git $have is older than $min (tools.tsv); C1 needs GIT_ATTR_SOURCE (git 2.41) to read history without .gitattributes"
 }
 
 # Arguments: <repo-dir> [--policy-dir <dir>] [--must-run].

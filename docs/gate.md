@@ -277,7 +277,7 @@ Three kinds of row:
   for the Python in use fails the install rather than being built.
 - **`system`** (git): check only, the OS installs it. A version starting with `>=` is a minimum, url, sha256 and path
   are `-`. The git row is the lowest git that C1 is tested on: C1 gives every `git` call on its scan copy an empty
-  attribute source (`GIT_ATTR_SOURCE`, git 2.40) so committed `.gitattributes` cannot hide a diff (gits 2.42-2.45 read
+  attribute source (`GIT_ATTR_SOURCE`, git 2.41) so committed `.gitattributes` cannot hide a diff (gits 2.43 to 2.45.2 read
   them from HEAD in a bare repo). Below the row, C1 says "could not check". The git checked is the `/usr/bin` git that C1
   runs (`clean_env git --version`), not the caller's PATH git.
 

@@ -41,6 +41,7 @@ case "$name" in
     asset_linux="bun-linux-x64.zip";      inner_linux="bun-linux-x64/bun"
     asset_darwin="bun-darwin-aarch64.zip"; inner_darwin="bun-darwin-aarch64/bun" ;;
   semgrep) ;;
+  git) stop "the git row is edited by hand (docs/gate.md); update-tools.sh does gitleaks, node, bun or semgrep" ;;
   *) stop "unknown tool '$name' (gitleaks, node, bun or semgrep)" ;;
 esac
 
