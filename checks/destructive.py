@@ -35,6 +35,13 @@ PATTERNS = [
     ("docker-prune-all", r"docker\s+system\s+prune\s+(?:-[a-z]+\s+)*-[a-z]*a"),
     ("docker-volume-rm", r"docker\s+volume\s+rm\b"),
     ("docker-volume-prune", r"docker\s+volume\s+prune\b"),
+    ("podman-prune-all", r"podman\s+system\s+prune\s+(?:-[a-z]+\s+)*-[a-z]*a"),
+    ("podman-system-reset", r"podman\s+system\s+reset\b"),
+    ("podman-volume-rm", r"podman\s+volume\s+rm\b"),
+    ("podman-volume-prune", r"podman\s+volume\s+prune\b"),
+    # compose down with -v / --volumes anywhere after 'down' on the same command: removes named volumes
+    ("docker-compose-down-v", r"docker(?:\s+|-)compose\s+(?:[^\n;&|]*\s)?down\s+(?:[^\n;&|]*\s)?(?:-[a-z]*v[a-z]*|--volumes)(?=[\s;&|)\"']|$)"),
+    ("podman-compose-down-v", r"podman(?:\s+|-)compose\s+(?:[^\n;&|]*\s)?down\s+(?:[^\n;&|]*\s)?(?:-[a-z]*v[a-z]*|--volumes)(?=[\s;&|)\"']|$)"),
     ("force-push-main-a", r"git\s+push\b.*[\s:](?:main|master)(?:\s.*)?\s--force"),
     ("force-push-main-b", r"git\s+push\b.*\s(?:--force[a-z-]*|-f)\s.*(?:main|master)(?:[^a-z0-9_-]|$)"),
     ("mkfs", r"mkfs\."),

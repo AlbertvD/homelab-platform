@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bump one pinned tool in checks/tools.tsv (owner decision D7: by hand, with a script that fetches the upstream
-# checksums). Usage: checks/update-tools.sh <gitleaks|node|bun|semgrep> <version>
+# checksums). Usage: checks/update-tools.sh <gitleaks|node|bun|supabase|semgrep> <version>
 #
 # Fetches the project's own checksum file for that version, takes the sha256 of the two release files the gate
 # uses (linux-x64 and darwin-arm64), rewrites those two rows, prints the old and the new rows for the owner,
@@ -23,7 +23,7 @@ CURL="${UPDATE_TOOLS_CURL:-curl}"; UV="${UPDATE_TOOLS_UV:-uv}"
 LOCKREL="checks/semgrep-requirements.txt"; LOCK="$(dirname "$TOOLS")/semgrep-requirements.txt"
 stop() { echo "COULD NOT UPDATE: $*" >&2; exit 2; }
 name="${1:-}"; ver="${2:-}"
-[ -n "$name" ] && [ -n "$ver" ] || stop "usage: update-tools.sh <gitleaks|node|bun|semgrep> <version>"
+[ -n "$name" ] && [ -n "$ver" ] || stop "usage: update-tools.sh <gitleaks|node|bun|supabase|semgrep> <version>"
 printf '%s' "$ver" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || stop "version must look like 1.2.3, got '$ver'"
 [ -f "$TOOLS" ] || stop "$TOOLS not found"
 
@@ -40,9 +40,13 @@ case "$name" in
     base="https://github.com/oven-sh/bun/releases/download/bun-v$ver"; sums="$base/SHASUMS256.txt"
     asset_linux="bun-linux-x64.zip";      inner_linux="bun-linux-x64/bun"
     asset_darwin="bun-darwin-aarch64.zip"; inner_darwin="bun-darwin-aarch64/bun" ;;
+  supabase)
+    base="https://github.com/supabase/cli/releases/download/v$ver"; sums="$base/checksums.txt"
+    asset_linux="supabase_${ver}_linux_amd64.tar.gz";    inner_linux="supabase"
+    asset_darwin="supabase_${ver}_darwin_arm64.tar.gz"; inner_darwin="supabase" ;;
   semgrep) ;;
-  git) stop "the git row is edited by hand (docs/gate.md); update-tools.sh does gitleaks, node, bun or semgrep" ;;
-  *) stop "unknown tool '$name' (gitleaks, node, bun or semgrep)" ;;
+  git) stop "the git row is edited by hand (docs/gate.md); update-tools.sh does gitleaks, node, bun, supabase or semgrep" ;;
+  *) stop "unknown tool '$name' (gitleaks, node, bun, supabase or semgrep)" ;;
 esac
 
 SUMS="$(mktemp "${TMPDIR:-/tmp}/update-tools.XXXXXX")"; NEW="$(mktemp "${TMPDIR:-/tmp}/update-tools.XXXXXX")"; BACKUP="$(mktemp "${TMPDIR:-/tmp}/update-tools.XXXXXX")"; LOCKBACKUP="$(mktemp "${TMPDIR:-/tmp}/update-tools.XXXXXX")"

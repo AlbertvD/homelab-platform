@@ -325,7 +325,7 @@ through its `platform-commit` file.
 
 `checks/update-tools.sh <name> <version>` fetches the upstream checksum files, rewrites the rows of that tool in
 `checks/tools.tsv`, prints the old and new rows for review and runs the self-tests. It fails closed if a checksum is
-missing. Rows of other tools (semgrep and git included) stay byte-identical. For semgrep it reads PyPI's JSON, takes the
+missing. It handles gitleaks, node, bun, supabase and semgrep. Rows of other tools (semgrep and git included) stay byte-identical. For semgrep it reads PyPI's JSON, takes the
 one `manylinux_*_x86_64` wheel (url on `files.pythonhosted.org`, `digests.sha256`) and regenerates the lock with `uv`;
 it needs `uv`, and refuses unless the new lock pins that version and lists the wheel's sha256. The git row is edited by
 hand.
