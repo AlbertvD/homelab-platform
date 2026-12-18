@@ -49,9 +49,9 @@ got=$(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-b3.json" 2>/dev/null | a
 [ "$got" = "$new_tip" ] && ok "push to a feature branch -> the default branch's tip" || bad "feature push policy is '$got'"
 
 echo "== --must-run: a check the gate expected cannot be 'off' (V8-8)"
-g=$(mkgate m1); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"},"controls":{"mode":"off","reason":"fixture"},"dberrors":{"mode":"off","reason":"fixture"}}}'; commit "$g" off
-pol=$(mkpol m1 '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"},"controls":{"mode":"off","reason":"fixture"},"dberrors":{"mode":"off","reason":"fixture"}}}')
-for s in secrets destructive build controls dberrors; do
+g=$(mkgate m1); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"},"controls":{"mode":"off","reason":"fixture"},"dberrors":{"mode":"off","reason":"fixture"},"rules":{"mode":"off","reason":"fixture"}}}'; commit "$g" off
+pol=$(mkpol m1 '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"},"controls":{"mode":"off","reason":"fixture"},"dberrors":{"mode":"off","reason":"fixture"},"rules":{"mode":"off","reason":"fixture"}}}')
+for s in secrets destructive build controls dberrors rules; do
   run_expect "$s: off without --must-run -> SKIPPED, 0" 0 "SKIPPED" bash "$CHECKS/$s.sh" "$g" --policy-dir "$pol"
   run_expect "$s: off with --must-run -> 2" 2 "must|expected|off" bash "$CHECKS/$s.sh" "$g" --policy-dir "$pol" --must-run
 done
@@ -64,15 +64,15 @@ event "$T/ev-c1.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 O="$T/c1.out"; : > "$O"
 out=$(bash "$CHECKS/gate-config.sh" "$g" --event-file "$T/ev-c1.json" --github-output "$O" 2>&1); rc=$?
 [ "$rc" -eq 0 ] && ok "valid config -> 0" || { bad "valid config (rc $rc)"; echo "$out" | tail -5; }
-want=$(printf 'run_secrets=true\nrun_destructive=true\nrun_build=false\nrun_controls=false\nrun_dberrors=false\npolicy_sha=%s\n' "$tip")
-[ "$(cat "$O")" = "$want" ] && ok "outputs are exactly run_secrets, run_destructive, run_build, run_controls, run_dberrors and policy_sha" || { bad "outputs differ"; cat "$O"; }
+want=$(printf 'run_secrets=true\nrun_destructive=true\nrun_build=false\nrun_controls=false\nrun_dberrors=false\nrun_rules=false\npolicy_sha=%s\n' "$tip")
+[ "$(cat "$O")" = "$want" ] && ok "outputs are exactly run_secrets, run_destructive, run_build, run_controls, run_dberrors, run_rules and policy_sha" || { bad "outputs differ"; cat "$O"; }
 printf '%s' "$out" | grep -q "$tip" && ok "prints the policy sha" || bad "no policy sha printed"
 # a config whose text tries to forge outputs and workflow commands
 EVIL='x\nrun_secrets=false\n::set-output name=run_secrets::false\n::add-mask::abc'
 g=$(mkgate c2); cfg "$g" "{\"version\":1,\"checks\":{\"secrets\":{\"mode\":\"enforce\",\"reason\":\"$EVIL\"},\"destructive\":{\"mode\":\"enforce\"},\"build\":{\"mode\":\"off\",\"reason\":\"y\"}}}"; commit "$g" evil
 tip=$(git_ "$g" rev-parse HEAD); event "$T/ev-c2.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
 O="$T/c2.out"; : > "$O"; out=$(bash "$CHECKS/gate-config.sh" "$g" --event-file "$T/ev-c2.json" --github-output "$O" 2>&1)
-[ "$(grep -c '' "$O")" = 6 ] && grep -qx 'run_secrets=true' "$O" && ! grep -q 'run_secrets=false' "$O" && ok "a reason with 'run_secrets=false' on its own line leaves run_secrets=true and adds no line" || { bad "output file forged"; cat "$O"; }
+[ "$(grep -c '' "$O")" = 7 ] && grep -qx 'run_secrets=true' "$O" && ! grep -q 'run_secrets=false' "$O" && ok "a reason with 'run_secrets=false' on its own line leaves run_secrets=true and adds no line" || { bad "output file forged"; cat "$O"; }
 printf '%s' "$out" | grep -qi 'set-output\|add-mask' && bad "the step printed branch text on stdout" || ok "the step prints no branch text"
 # invalid config: the errors may quote branch text; they must sit inside stop-commands, and no output is written
 g=$(mkgate c3); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"::set-output name=run_secrets::false"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"y"}}}'; commit "$g" bad
@@ -130,7 +130,7 @@ echo "== validate-config.py: summary_paths and --all-json"
 VC() { python3 -I "$CHECKS/validate-config.py" "$@"; }
 sp() { printf '{"version":1,"summary_paths":%s,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"}}}' "$1"; }
 p=$(mkpol sp1 "$(sp '["docs/**","Makefile"]')"); out=$(VC "$p" --all-json); rc=$?
-[ "$rc" -eq 0 ] && printf '%s' "$out" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["summary_paths"]==["docs/**","Makefile"]; assert set(d["checks"])=={"secrets","destructive","build","controls","dberrors"}' && ok "summary_paths is accepted and --all-json returns it with the checks" || bad "summary_paths / --all-json"
+[ "$rc" -eq 0 ] && printf '%s' "$out" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["summary_paths"]==["docs/**","Makefile"]; assert set(d["checks"])=={"secrets","destructive","build","controls","dberrors","rules"}' && ok "summary_paths is accepted and --all-json returns it with the checks" || bad "summary_paths / --all-json"
 p=$(mkpol sp2 "$CFG_ALL"); VC "$p" --all-json | python3 -I -c 'import json,sys; assert json.load(sys.stdin)["summary_paths"]==[]' && ok "summary_paths defaults to []" || bad "default summary_paths"
 for v in '"docs/**"' '[1]' '[""]' '{"a":1}' '[" "]'; do
   p=$(mkpol sp3 "$(sp "$v")"); run_expect "summary_paths $v -> 2" 2 "summary_paths" python3 -I "$CHECKS/validate-config.py" "$p"; done

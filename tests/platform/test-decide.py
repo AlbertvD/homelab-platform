@@ -6,7 +6,7 @@ import json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DECIDE = os.path.join(os.environ.get("CHECKS_UNDER_TEST", os.path.join(HERE, "..", "..", "checks")), "decide.py")
-CHECKS = ["secrets", "destructive", "build", "controls", "dberrors"]
+CHECKS = ["secrets", "destructive", "build", "controls", "dberrors", "rules"]
 
 def needs(config="success", outputs=None, results=None, drop_jobs=(), config_present=True):
     """A made-up needs object. outputs: dict of config outputs (default: all three 'true')."""
@@ -51,8 +51,13 @@ CASES = [
     ("controls off and its job is absent from needs", needs(outputs=outs(controls="false"), drop_jobs=("controls",)), 0, "PASS"),
     ("dberrors off (skipped), the others passed (T23)", needs(outputs=outs(dberrors="false"), results={"dberrors": "skipped"}), 0, "PASS"),
     ("dberrors off and its job is absent from needs (T23)", needs(outputs=outs(dberrors="false"), drop_jobs=("dberrors",)), 0, "PASS"),
-    ("all five off, stated: passes but says no check ran", needs(outputs=outs(secrets="false", destructive="false", build="false", controls="false", dberrors="false"),
-        results={"secrets": "skipped", "destructive": "skipped", "build": "skipped", "controls": "skipped", "dberrors": "skipped"}), 0, "0 checks"),
+    ("rules off (skipped), the others passed (T26)", needs(outputs=outs(rules="false"), results={"rules": "skipped"}), 0, "PASS"),
+    ("rules expected but its job failed (T26)", needs(results={"rules": "failure"}), 1, "rules"),
+    ("rules expected but its job is absent (T26)", needs(drop_jobs=("rules",)), 1, "rules"),
+    ("rules off but its job failed (T26)", needs(outputs=outs(rules="false"), results={"rules": "failure"}), 1, "rules"),
+    ("run_rules missing from the config outputs -> red, not 'off' (T26)", needs(outputs=without("run_rules")), 1, "run_rules"),
+    ("all six off, stated: passes but says no check ran", needs(outputs=outs(secrets="false", destructive="false", build="false", controls="false", dberrors="false", rules="false"),
+        results={"secrets": "skipped", "destructive": "skipped", "build": "skipped", "controls": "skipped", "dberrors": "skipped", "rules": "skipped"}), 0, "0 checks"),
     # a check that was expected and did not pass
     *[(f"{c} {res}", needs(results={c: res}), 1, c) for c in CHECKS for res in ("failure", "cancelled", "skipped")],
     *[(f"{c} result empty", needs(results={c: ""}), 1, c) for c in CHECKS],
