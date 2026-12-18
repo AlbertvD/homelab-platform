@@ -406,6 +406,69 @@ run "notifier not listed: toast('x') in the branch is not handled -> 1" 1 "src/p
 run "notifier listed: toast() and return toast() are handled -> 0" 0 "PASS" "$d" "$(dcfg '["tsconfig.json"]' '[]' '[]' "$NT")"
 run "the notifier and its reason are printed in the run" 0 "notifier: toast \\(shows a message to the user\\)" "$d" "$(dcfg '["tsconfig.json"]' '[]' '[]' "$NT")"
 
+echo "== C6 fix round 2: a read of error inside the error branch is handling only in one of the four forms (R2-1)"
+d=$(mkfx fix2)
+Q 01 <<'EOF'
+  if (error) { const m = error; }
+  use(data);
+EOF
+Q 02 <<'EOF'
+  let last: unknown;
+  if (error) { last = error; setLoading(false) }
+  use(data, last);
+EOF
+Q 03 <<'EOF'
+  if (error) { error.message; return }
+  use(data);
+EOF
+P 04 <<'EOF'
+  const res = await supabase.from('t').delete();
+  if (res.error) { const m = res.error; }
+EOF
+Q 05 <<'EOF'
+  let last: unknown;
+  if (!error) { use(data) } else { last = error }
+  use(last);
+EOF
+# still handled: the four forms inside the branch, and reads outside any branch
+Q 20 <<'EOF'
+  if (error) { setLoading(false); use(error.message); }
+EOF
+Q 21 <<'EOF'
+  if (error) { const m = error; throw m; }
+EOF
+Q 22 <<'EOF'
+  if (error) { if (error.code === 'x') { throw error } else { use(1) } }
+  use(data);
+EOF
+Q 23 <<'EOF'
+  setLoading(!!error);
+  use(data);
+EOF
+Q 24 <<'EOF'
+  if (error) setLoading(false);
+  use({ failed: !!error });
+EOF
+P 25 <<'EOF'
+  const res = await supabase.from('t').delete();
+  if (res.error) { use(res.error.message); }
+EOF
+Q 26 <<'EOF'
+  if (error) { setTimeout(() => toast(error.message)); }
+EOF
+commit "$d"
+p=$(mkpol fix2 "$(dcfg)"); bash "$CHECKS/dberrors.sh" "$d" --policy-dir "$p" > "$T/fix2.out" 2>&1; rc=$?
+[ "$rc" -eq 1 ] && ok "fix2: exit 1" || { bad "fix2: want 1, got $rc"; tail -12 "$T/fix2.out"; }
+found "if (error) { const m = error }: not handled" "$T/fix2.out" "src/p01\\.ts:3: \\[no-handling\\]"
+found "if (error) { last = error; setLoading(false) }: not handled" "$T/fix2.out" "src/p02\\.ts:3: \\[no-handling\\]"
+found "if (error) { error.message; return }: not handled" "$T/fix2.out" "src/p03\\.ts:3: \\[(no-handling|return-only)\\]"
+found "if (res.error) { const m = res.error }: not handled" "$T/fix2.out" "src/p04\\.ts:3: \\[no-handling\\]"
+found "if (!error) {..} else { last = error }: the else is the error branch, not handled" "$T/fix2.out" "src/p05\\.ts:3: \\[no-handling\\]"
+for n in 20 21 22 23 24 25 26; do ! grep -qE "src/p$n\\.ts" "$T/fix2.out" && ok "fix2 p$n is handled" || bad "fix2 p$n was flagged"; done
+found "fix2: 12 sites judged" "$T/fix2.out" "sites: 12 judged"
+found "fix2: 5 not handled" "$T/fix2.out" "handled: 7; not handled: 5;"
+found "the limits say a read of error outside an if (error) branch counts as handled" "$T/fix2.out" "outside an .if \\(error\\). branch.*counts as handled"
+
 echo "== C6 configured handlers"
 d=$(mkfx handlers); P 01 <<'EOF'
   const res = await supabase.from('t').select();

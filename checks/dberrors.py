@@ -28,7 +28,7 @@ LIMITS = ("limits: C6 proves that `error` is read where a database result is jud
           "The branch of `if (error)` is handled when it throws, returns a value that contains error, calls something with error "
           "(or an expression reading it) as an argument, or calls a name in checks.dberrors.notifiers; nothing else is. So a logger.*(error) "
           "call that only logs is a false green, as is any call that receives error and ignores it, and a toast or setState without "
-          "error that is not in notifiers is not handled. "
+          "error that is not in notifiers is not handled. A read of error inside that branch counts only as a throw, a returned value or a call argument (const m = error, last = error do not). A read of error outside an `if (error)` branch (for example failed: !!error passed into state) counts as handled. "
           "Not detected: an error read only to skip a step (`if (!err) {...}` with no else), callers of a returned result, "
           "a handler outside checks.dberrors.handlers, untyped clients beyond the by-name fallback (a call named from or rpc that "
           "returns any is judged by name and counted), a result passed on in a way the check cannot follow (flagged as passed-unhandled), "

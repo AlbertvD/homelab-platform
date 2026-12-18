@@ -200,7 +200,9 @@ These are not closed; the gate says so on every run or here.
   reading it such as `error.message`, as an argument; calls a name listed in `notifiers`. `return <call>` counts as
   `<call>; return`. So a `logger.*(error)` that only logs, or any call that receives `error` and ignores it, is a
   false green (printed on every run), and `toast('failed')` or `setLoading(false)` without `error`, not in `notifiers`,
-  is not handled. A thrown
+  is not handled. A read of `error` inside that branch counts only as a throw, a returned value or a call
+  argument (`const m = error` and `last = error` do not). A read of `error` outside an `if (error)` branch (for
+  example `failed: !!error` passed into state) counts as handled. A thrown
   error is only visible if the app has a global handler (an error boundary and an `unhandledrejection` handler).
   *Sites* are judged by type: a call whose signature is declared in `node_modules/@supabase/*` and whose awaited type
   has an `error` field (postgrest, `.rpc()`, auth including `getSession`, storage, functions), at the top of its
