@@ -335,6 +335,9 @@ Q 09 <<'EOF'
   if (error) { console.error(error); setLoading(false); }
   use(data);
 EOF
+Q 10 <<'EOF'
+  if (!error) { throw new Error('unexpected') } else { setLoading(false) }
+EOF
 # handled: the error travels, is thrown, or is an argument
 Q 20 <<'EOF'
   return { data, error };
@@ -366,6 +369,9 @@ Q 27 <<'EOF'
   if (error) { setLoading(false); return toast(error.message); }
   use(data);
 EOF
+Q 29 <<'EOF'
+  if (!error) { use(data) } else { throw new Error('x') }
+EOF
 commit "$d"
 p=$(mkpol fix1 "$(dcfg)"); bash "$CHECKS/dberrors.sh" "$d" --policy-dir "$p" > "$T/fix1.out" 2>&1; rc=$?
 [ "$rc" -eq 1 ] && ok "fix1: exit 1" || { bad "fix1: want 1, got $rc"; tail -12 "$T/fix1.out"; }
@@ -374,14 +380,15 @@ found "if (error) { setLoading(false); return }: not handled" "$T/fix1.out" "src
 found "if (error) { toast('x') } without notifiers: not handled" "$T/fix1.out" "src/p03\\.ts:3: \\[no-handling\\]"
 found "if (error) return toast('failed') is judged as toast(); return: not handled" "$T/fix1.out" "src/p04\\.ts:3: \\[return-only\\]"
 found "if (!error) {..} else { setLoading(false) }: the else branch is judged (M5)" "$T/fix1.out" "src/p05\\.ts:3: \\[no-handling\\]"
+found "if (!error) { throw } else { setLoading(false) }: the error branch is the else, not handled (M5)" "$T/fix1.out" "src/p10\\.ts:3: \\[no-handling\\]"
 found "Promise.all: the unhandled second element is flagged (M6)" "$T/fix1.out" "src/p06\\.ts:3: \\[promise-all:result-no-error\\] fn06: from\\('b'\\)"
 ! grep -qE "fn06: from\\('a'\\)" "$T/fix1.out" && ok "Promise.all: the handled first element is not flagged" || bad "fix1: p06 element a was flagged"
 found "a result passed straight to a function is passed-unhandled (M13)" "$T/fix1.out" "src/p07\\.ts:3: \\[passed-unhandled\\]"
 found "Promise.allSettled: every element is flagged other" "$T/fix1.out" "src/p08\\.ts:3: \\[other\\]"
 found "console plus a call that ignores error: not handled" "$T/fix1.out" "src/p09\\.ts:3: \\[no-handling\\]"
-for n in 20 21 22 23 24 25 26 27; do ! grep -qE "src/p$n\\.ts" "$T/fix1.out" && ok "fix1 p$n is handled" || bad "fix1 p$n was flagged"; done
-found "fix1: 18 sites judged" "$T/fix1.out" "sites: 18 judged"
-found "fix1: 9 not handled" "$T/fix1.out" "handled: 9; not handled: 9;"
+for n in 20 21 22 23 24 25 26 27 29; do ! grep -qE "src/p$n\\.ts" "$T/fix1.out" && ok "fix1 p$n is handled" || bad "fix1 p$n was flagged"; done
+found "fix1: 20 sites judged" "$T/fix1.out" "sites: 20 judged"
+found "fix1: 10 not handled" "$T/fix1.out" "handled: 10; not handled: 10;"
 
 echo "== C6 notifiers (a call name that tells the user, listed with a reason)"
 d=$(mkfx notif)
