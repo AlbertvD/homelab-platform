@@ -1,0 +1,12 @@
+---
+paths:
+  - "src/**/*.tsx"
+---
+# UI
+
+This file is a copy of the platform's rule file: do not edit it here (C8 fails on any change). A rule in `.claude/rules/*.md` outside `platform/` that names a rule of this file replaces that rule for this repo.
+
+- Controls (buttons, inputs, selects, textareas, clickable elements) come from the component library, not from hand-built tags. Enforced by C7 only inside `checks.controls.paths` of `platform.config.json`, minus its `exclude` entries, old cases and lines marked `controls-ok: <reason>`. C7 limits in one line: it does not see `<Card onClick>`, `<motion.button>` or a `{...props}` handler, and a `<button>` in a comment counts as a hit.
+- The library folder (`components/ui`) is the only place for hand-built controls. Which folder that is, is this repo's policy (`checks.controls.exclude`), not something C7 knows: enforced by C7 only as that config says.
+- Tokens (colours, spacing, radii, fonts) are set once, in one place, and used by name. Not enforced.
+- Keyboard focus is visible on every control. Not enforced.

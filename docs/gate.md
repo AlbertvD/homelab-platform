@@ -1,7 +1,7 @@
 # The gate
 
 `gate.yml` is a reusable workflow. An app repo calls it at one pinned commit and makes its image job wait for it.
-It runs five checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
+It runs six checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
 passed.
 
 | Check | Job id | What it does | Time limit |
@@ -10,6 +10,7 @@ passed.
 | C2 destructive operations | `destructive` | scans the current content of configured paths for `DROP TABLE`, `rm -rf /`, force pushes and the like | 5 min |
 | C5 typecheck, tests, build | `build` | the lockfile's TypeScript, then the configured commands, with node and bun fetched and verified | 20 min |
 | C6 database errors may not be ignored | `dberrors` | the repo's own TypeScript reads the types of `@supabase/*` and judges every database result: its `error` must be handled (see "C6" below). Own job: pinned node and bun, frozen `--ignore-scripts` install, no repo command | 10 min |
+| C8 rules equal the platform's | `rules` | only for a repo that opts in (`checks.rules`): `.claude/rules/platform/` holds exactly the platform's `templates/rules` at the gate's own commit, as committed files (see "C8" below). Reads git objects only: no repo code, no tool fetch | 5 min |
 | C7 controls come from the component library | `controls` | scans the current content of configured paths for hand-built controls (`<button>`, `<input>`, `<select>`, `<textarea>`, a handler or `role="button"` on another lowercase tag, `createElement` of those, any `.jsx`) | 5 min |
 
 ## Connect an app repo
@@ -52,7 +53,7 @@ Rules for the caller side (they are what makes "only a commit that passed can de
 - The image job is in the same workflow as the `gate` call. No `workflow_run` hand-over, and no `paths-ignore` on the
   push trigger (a push that skips the workflow skips the gate).
 - `needs: gate` means the whole called workflow: its seven jobs (`resolve-platform`, `config`, `secrets`,
-  `destructive`, `build`, `controls`, `dberrors`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
+  `destructive`, `build`, `controls`, `dberrors`, `rules`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
   `success`.
 - Deploy on push to the default branch only. A pull request runs the gate and builds nothing.
 
@@ -101,7 +102,8 @@ push run.
     "destructive": { "mode": "enforce", "paths": ["supabase/migrations/**", "**/*.sql"], "exclude": [{ "glob": "fixtures/**", "reason": "test data" }] },
     "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun run test"], "projects": [], "not_projects": [], "tests": { "runner": "vitest" } },
     "controls":    { "mode": "enforce", "paths": ["src/**"], "exclude": [{ "glob": "src/components/ui/**", "reason": "the component library itself" }], "replacements": { "button": "use <Button> from components/ui" } },
-    "dberrors":    { "mode": "enforce", "projects": ["tsconfig.json"], "paths": ["src/**"], "exclude": [{ "glob": "**/*.test.ts", "reason": "tests" }], "handlers": [] }
+    "dberrors":    { "mode": "enforce", "projects": ["tsconfig.json"], "paths": ["src/**"], "exclude": [{ "glob": "**/*.test.ts", "reason": "tests" }], "handlers": [] },
+    "rules":       { "mode": "enforce" }
   }
 }
 ```
@@ -118,6 +120,9 @@ push run.
   the run. `handlers` (optional) lists function names that may receive a result and are trusted to handle it.
   `notifiers` (optional, default none) lists call names that tell the user (`[{"name": "toast", "reason": "..."}]`,
   each with a reason, printed in the run): a call to one inside an `if (error)` branch counts as handling it.
+- `checks.rules` (C8) is **optional** (absent = off, "not configured"; a branch cannot switch it on or off for itself,
+  the policy comes from the default branch). Only `mode` (`enforce` or `off`) and, for `off`, `reason`. Opting in
+  means the repo has installed the rule files (next section).
 - `summary_paths` (optional) only **adds** globs to the list the top of the summary watches.
 - `checks.secrets.allow` entries have exactly `reason`, `rules` (rule ids) and `commits` (full 40-character ids).
   They hide those rules in those commits only.
@@ -222,6 +227,12 @@ These are not closed; the gate says so on every run or here.
   is flagged `other`, so only a `db-error-ok:` marker allows it. The TypeScript is the one the repo's lockfile
   installs (frozen, `--ignore-scripts`, same trust as C5); it is the only repo code C6 runs, and it runs before
   anything else from the repo (C6 runs no command from the repo).
+- **C8.** It compares **committed** files (git objects at HEAD, read under a clean environment), so an uncommitted
+  edit of a rule file is not seen, and a line-ending filter in the repo's `.gitattributes` cannot cause or hide a
+  difference. It proves the rule *text* is the platform's, not that anyone follows it: the "enforced by" claims in the
+  rules are checked only for the existence of the check id (`tests/platform/test-rules-claims.py`). Byte equality
+  leaves no room for a per-repo value in a platform file (a different `paths:`, a repo's own folder names); such a
+  rule needs a repo-owned sibling file or, later, a rendered template (see `docs/later.md`, C3).
 - **C5.** The commands run as the same user as the check, so a command can make **later** C5 commands pass (a
   background process, files the next command trusts, system tools that user may write). Where that user has sudo
   (ubuntu-latest) or is root, a command can make the **whole C5 job** pass. Isolation is per job, not per
@@ -243,6 +254,31 @@ These are not closed; the gate says so on every run or here.
   missing. Git 2.31 or later is needed for local runs of `policy.sh`.
 - **No cache.** The gate uses no `actions/cache`: tools are fetched and verified on every run.
 - **No OpenBrain step.** The gate does not read or write lessons.
+
+## Rule files: install and C8
+
+The platform's rules for builders (`templates/rules/`: `stack.md` always loaded, `ui.md`, `app-code.md`, `testing.md`
+with `paths:` front matter) are **copied** into an app repo, so every agent can read them and nothing depends on the
+platform at run time. Each rule line says "enforced by C<n> (scope)" or "not enforced".
+
+- Install: from the platform checkout at the commit the repo pins, run `checks/install-rules.sh <repo-dir>`, then
+  commit `.claude/rules/platform/`. It **mirrors** the directory (a rerun is idempotent and removes orphans), writes the
+  stamp `.platform-version` (the full platform commit id, one line), and touches nothing else. It refuses (exit 2,
+  nothing written) a platform directory that is not a git checkout, uncommitted or untracked changes under
+  `templates/rules/`, and a symlink at `.claude`, `.claude/rules` or `.claude/rules/platform`.
+- The repo's own rules live in `.claude/rules/*.md` beside `platform/`. Precedence is text, not mechanism: each platform
+  file says "a rule in `.claude/rules/*.md` outside `platform/` that names a rule of this file replaces that rule for
+  this repo". Claude Code concatenates rule files and says that on a conflict it may follow either; keep the repo's
+  file explicit about which rule it replaces. Agents that do not read `.claude/rules/` are pointed there by
+  `AGENTS.md` (`templates/AGENTS.md`); that file is the repo's own and C8 does not look at it.
+- C8, when `checks.rules` is `enforce`, is red for each of: `.claude/rules/platform/` missing; a template missing;
+  an extra file (an orphan of a removed or renamed rule, or anything in a subdirectory); a file whose bytes differ
+  from the template; any entry that is a symlink or not a regular file, and a symlink at `.claude`, `.claude/rules`
+  or `.claude/rules/platform`. The templates it compares with are those of the platform checkout it runs from (the
+  gate's own commit in CI, the checkout `run.sh` is run from locally). The message names the differing files and ends
+  with the fix: `run checks/install-rules.sh <repo-dir> from homelab-platform at <sha>, and commit .claude/rules/platform/`.
+- The stamp is printed, **not compared**: a pin that moved while the rules did not change is not a violation. A
+  missing or malformed stamp (not one 40-character lower-case commit id) is exit 2, a broken install.
 
 ## Local run
 

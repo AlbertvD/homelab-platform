@@ -2,7 +2,7 @@
 # The config job's decide step: which checks run, from the policy (never from the branch), as job outputs.
 #
 # Usage: checks/gate-config.sh <app-dir> --event-file <event.json> --github-output <file>
-# Writes to <file> (the runner's $GITHUB_OUTPUT) exactly six lines: run_secrets, run_destructive, run_build, run_controls, run_dberrors
+# Writes to <file> (the runner's $GITHUB_OUTPUT) exactly seven lines: run_secrets, run_destructive, run_build, run_controls, run_dberrors, run_rules
 # (true|false, from validate-config.py's fixed format) and policy_sha (40 hex from policy.sh). It prints no branch
 # text: a failure of the config check shows the validator's errors, which quote the policy text, so they are
 # printed only between '::stop-commands::<random token>' and the line that resumes commands, and nothing is
@@ -37,15 +37,15 @@ if [ "$rc" -ne 0 ]; then
 fi
 rm -f "${PDIR}.err"
 # the validator's lines are exactly run_<check>=true|false; anything else is refused here too
-EXPECTED=$'run_secrets=true|false\nrun_destructive=true|false\nrun_build=true|false\nrun_controls=true|false\nrun_dberrors=true|false'
+EXPECTED=$'run_secrets=true|false\nrun_destructive=true|false\nrun_build=true|false\nrun_controls=true|false\nrun_dberrors=true|false\nrun_rules=true|false'
 n=0
 while IFS= read -r l; do
   n=$((n+1))
   case "$n:$l" in
-    1:run_secrets=true|1:run_secrets=false|2:run_destructive=true|2:run_destructive=false|3:run_build=true|3:run_build=false|4:run_controls=true|4:run_controls=false|5:run_dberrors=true|5:run_dberrors=false) ;;
+    1:run_secrets=true|1:run_secrets=false|2:run_destructive=true|2:run_destructive=false|3:run_build=true|3:run_build=false|4:run_controls=true|4:run_controls=false|5:run_dberrors=true|5:run_dberrors=false|6:run_rules=true|6:run_rules=false) ;;
     *) check_stop "the validator printed an unexpected line (expected: $(printf '%s' "$EXPECTED" | tr '\n' ' '))" ;;
   esac
 done <<<"$VALID"
-[ "$n" -eq 5 ] || check_stop "the validator printed $n lines, expected 5"
+[ "$n" -eq 6 ] || check_stop "the validator printed $n lines, expected 6"
 { printf '%s\n' "$VALID"; printf 'policy_sha=%s\n' "$PSHA"; } >> "$OUT" || check_stop "cannot write $OUT"
 echo "config: policy $PSHA"; printf '%s\n' "$VALID" | sed 's/^/config: /'
