@@ -15,6 +15,24 @@ clean_env() {
     LANG=C TMPDIR="${TMPDIR:-/tmp}" "$@"
 }
 
+# C1 needs a git that knows --attr-source / GIT_ATTR_SOURCE (git 2.40). The minimum is the git row of tools.tsv
+# (CHECKS_TOOLS_FILE overrides the file). The version is read from the git C1 really runs: clean_env git, i.e. the
+# /usr/bin git, not the caller's PATH git. CHECKS_GIT_VERSION_CMD replaces the program (tests). Exit 2 below it.
+# 'git version 2.54.0 (Apple Git-157)' and '2.46.0.rc0' both parse as X.Y[.Z]; compared with sort -V.
+require_git_min() {
+  local min="${1:-}" txt have
+  if [ -z "$min" ]; then
+    min=$(awk -F'\t' '$1=="git" && $3=="system" {print $2; exit}' "${CHECKS_TOOLS_FILE:-$CHECKS_DIR/tools.tsv}")
+    min="${min#>=}"
+  fi
+  printf '%s' "$min" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || check_stop "no git minimum in tools.tsv (a 'git >=X.Y system' row)"
+  txt=$(clean_env "${CHECKS_GIT_VERSION_CMD:-git}" --version 2>&1) || check_stop "cannot run git --version"
+  have=$(printf '%s\n' "$txt" | sed -n 's/^git version \([0-9][0-9]*\.[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\).*/\1/p' | head -1)
+  [ -n "$have" ] || check_stop "cannot read the git version from: $txt"
+  [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -1)" = "$min" ] \
+    || check_stop "git $have is older than $min (tools.tsv); C1 needs --attr-source (git 2.40) to read history without .gitattributes"
+}
+
 # Arguments: <repo-dir> [--policy-dir <dir>] [--must-run].
 # --must-run: the gate expected this check to run, so a policy that says 'off' is exit 2, never SKIPPED (V8-8).
 # REPO is the checked-out tree. POLICY is where platform.config.json, .gitleaksignore and platform-old-cases/
