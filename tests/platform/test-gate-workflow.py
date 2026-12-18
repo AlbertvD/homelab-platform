@@ -25,7 +25,7 @@ text = GATE.read_text()
 wf = yaml.safe_load(text)
 jobs = wf["jobs"]
 on = wf.get(True, wf.get("on"))   # PyYAML reads the key `on` as True
-CHECKS = ["secrets", "destructive", "build", "controls", "dberrors"]
+CHECKS = ["secrets", "destructive", "build", "controls", "dberrors", "rules"]
 
 print("== shape")
 check("only workflow_call triggers it", list(on) == ["workflow_call"])
@@ -35,10 +35,10 @@ check("no secrets: block (nothing to inherit or pass)", "secrets" not in on["wor
 check("permissions: contents: read, nothing more", wf.get("permissions") == {"contents": "read"})
 check("job ids are exactly the ones decide.py expects, plus resolve-platform, config and gate", set(jobs) == {"resolve-platform", "config", "gate", *CHECKS}, str(sorted(jobs)))
 dec = (ROOT / "checks" / "decide.py").read_text()
-check("decide.py's CHECKS list is the same five ids", re.search(r'CHECKS = \["secrets", "destructive", "build", "controls", "dberrors"\]', dec) is not None)
+check("decide.py's CHECKS list is the same six ids", re.search(r'CHECKS = \["secrets", "destructive", "build", "controls", "dberrors", "rules"\]', dec) is not None)
 check("every job runs on ${{ inputs.runner }} and nothing else", all(sq(j.get("runs-on")) == "${{inputs.runner}}" for j in jobs.values()))
 check("timeout-minutes on every job (V8-10)", all(isinstance(j.get("timeout-minutes"), int) for j in jobs.values()), str({k: j.get("timeout-minutes") for k, j in jobs.items()}))
-check("check timeouts: C1 10, C2 5, C5 20, C7 5, C6 10", [jobs[c].get("timeout-minutes") for c in CHECKS] == [10, 5, 20, 5, 10])
+check("check timeouts: C1 10, C2 5, C5 20, C7 5, C6 10, C8 5", [jobs[c].get("timeout-minutes") for c in CHECKS] == [10, 5, 20, 5, 10, 5])
 check("small timeouts on resolve-platform, config and gate", all(jobs[k].get("timeout-minutes", 999) <= 15 for k in ("resolve-platform", "config", "gate")))
 check("check jobs declare no outputs", all("outputs" not in jobs[c] for c in CHECKS))
 check("no ${{ secrets.", "${{ secrets." not in text and "${{secrets." not in text)
@@ -79,13 +79,17 @@ for c in ("config", *CHECKS):
 check("gate: first step is the tool preflight", "preflight" in jobs["gate"]["steps"][0].get("name", "").lower())
 check("resolve-platform: the runner refusal is the first step, before anything is checked out (V8-11)", "runner" in jobs["resolve-platform"]["steps"][0].get("name", "").lower() and "run" in jobs["resolve-platform"]["steps"][0] and not any("checkout" in str(s.get("uses", "")) for s in jobs["resolve-platform"]["steps"]))
 pre = [jobs[j]["steps"][0]["run"] for j in ("config", *CHECKS, "gate")]
-check("the preflight text is identical in all the jobs", len(set(pre)) == 1)
+pre_other = [jobs[j]["steps"][0]["run"] for j in ("config", *[c for c in CHECKS if c != "rules"], "gate")]
+check("the preflight text is identical in all the jobs except rules", len(set(pre_other)) == 1)
+rp = jobs["rules"]["steps"][0]["run"]
+check("rules: its own preflight asks for what C8 and the policy read use (python3 git tar awk sed grep mktemp readlink), not curl or sha256sum", all(t in rp for t in ("python3", "git", "tar", "awk", "sed", "grep", "mktemp", "readlink")) and "curl" not in rp and "sha256sum" not in rp)
 for c in CHECKS:
     body = "\n".join(runs(c))
     check(f"{c}: runs gate-run.sh {c} with --event-file, --expect from the config job's policy_sha", f"checks/gate-run.sh {c} app" in body and '--event-file "$GITHUB_EVENT_PATH"' in body and '--expect "$POLICY_SHA"' in body and any(sq(s.get("env", {}).get("POLICY_SHA")) == "${{needs.config.outputs.policy_sha}}" for s in jobs[c]["steps"]))
     check(f"{c}: prints git rev-parse of origin/<default branch> from env (V8-4)", "rev-parse" in body and "origin/$DEFAULT_BRANCH" in body)
 check("C6 is its own job (F2): the build job runs nothing of it, and the dberrors job does not need build", "dberrors" not in "\n".join(runs("build")) and "build" not in need("dberrors"))
 check("C6 job runs through gate-run.sh dberrors and nothing else from the repo", [r.strip() for r in runs("dberrors")][-1].startswith("bash platform/checks/gate-run.sh dberrors app"))
+check("C8 is its own job and runs through gate-run.sh rules, nothing else from the repo; no tool fetch step", [r.strip() for r in runs("rules")][-1].startswith("bash platform/checks/gate-run.sh rules app") and not any("fetch-tool" in r or "install" in r for r in runs("rules")))
 cfg_runs = "\n".join(runs("config"))
 check("config runs only platform scripts (checks/...), version prints, git reads and echo: no repo code (6-11)", all(re.search(r"^\s*(bash|python3(\s+-I)?|sh|node|bun|npm|make)\s+(\S+)", l) is None or re.search(r"(bash|python3(\s+-I)?)\s+(platform/checks/|--version)", l) for l in cfg_runs.splitlines()) and "app/" not in re.sub(r"git -C app|gate-\w+\.sh app", "", cfg_runs))
 check("config's summary step writes to $GITHUB_STEP_SUMMARY via gate-summary.sh --out, nothing else", 'gate-summary.sh app' in cfg_runs and '--out "$GITHUB_STEP_SUMMARY"' in cfg_runs)

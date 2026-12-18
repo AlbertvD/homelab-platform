@@ -173,7 +173,7 @@ def main():
     if hex40(sha): out += [f"Policy commit: `{sha}`. The checks obey this commit's `platform.config.json`, `.gitleaksignore` and `platform-old-cases/`, never the branch's own copy.", ""]
     # ---- settings (policy text: shown fenced, because on a push to the default branch it is the pushed commit) ----
     L = []
-    for name in ("secrets", "destructive", "build", "controls", "dberrors"):
+    for name in ("secrets", "destructive", "build", "controls", "dberrors", "rules"):
         c = checks[name]
         L.append(f"{name:<12}{c['mode']}")
         if c["mode"] == "off": L.append(f"  reason: {show(c['reason'])}")
