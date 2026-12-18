@@ -16,10 +16,10 @@ not a violation. A stamp that is missing or malformed means the install is broke
 Also red (T26 fix 1): a path anywhere in the HEAD tree that case-folds to .claude, .claude/rules or .claude/rules/platform
 (or lies under one) without being that exact path (on a case-insensitive disk it lands in the same folder and loads as a
 rule); `working-tree-encoding`, `filter` or `ident` set by .gitattributes on any file in the folder (`git check-attr
---source=HEAD`; plain `eol` is allowed); a committed .claude/settings.json or settings.local.json whose `claudeMdExcludes`
-could exclude the folder. Claude Code matches those patterns "against absolute file paths using glob syntax" and does not
-say more, so the check is deliberately wide: an entry is red if it contains "rules", or fnmatch (where `*` also crosses
-`/`) matches a path under .claude/rules/platform/. User, local (uncommitted) and managed settings are not visible.
+--source=HEAD`; plain `eol` is allowed); a committed .claude/settings.json or settings.local.json (found by case-folded
+name) with ANY `claudeMdExcludes` entry: Claude Code matches those patterns "against absolute file paths using glob
+syntax" and says no more, so no pattern can be judged safe. Not visible: user, local (uncommitted) and managed settings,
+and settings files in subfolders (e.g. src/.claude/settings.json; they apply only when Claude starts there).
 .platform-version is not loaded as a rule: Claude Code discovers .md files under .claude/rules/.
 """
 import fnmatch, json, os, re, subprocess, sys
@@ -101,24 +101,30 @@ def bad_attrs(repo, files):
             out.append(f"{show(path[len(DEST) + 1:])}: .gitattributes sets {attr} on it (the checked-out file would not be the committed bytes; only plain eol is allowed)")
     return out
 
-def excludes(repo, names):
-    """claudeMdExcludes in committed project settings -> (broken, reds)."""
+SETTINGS = (".claude/settings.json", ".claude/settings.local.json")
+def excludes(repo):
+    """claudeMdExcludes in the committed project-layer settings -> (broken, reds). ANY entry is red: Claude Code matches
+    them "against absolute file paths using glob syntax" (and says no more), so no pattern can be judged safely. The
+    files are found by case-folded name, because on a case-insensitive disk .claude/Settings.json is the same file."""
     broken, reds = [], []
-    for fn in (".claude/settings.json", ".claude/settings.local.json"):
-        e = ls_tree(repo, "HEAD", "--", fn)
-        if not e: continue
-        mode, typ, sha, _ = e[0]
+    r = git(repo, "ls-tree", "-r", "-z", "HEAD")
+    files = []
+    for rec in r.stdout.split(b"\0"):
+        if not rec: continue
+        meta, _, path = rec.partition(b"\t")
+        mode, typ, sha = meta.decode().split()
+        path = path.decode(errors="surrogateescape")
+        if path.casefold() in SETTINGS: files.append((mode, typ, sha, path))
+    for mode, typ, sha, fn in files:
         if mode not in REGULAR or typ != "blob":
-            broken.append(f"{fn} is not a regular file, so claudeMdExcludes cannot be judged"); continue
+            broken.append(f"{show(fn)} is not a regular file, so claudeMdExcludes cannot be judged"); continue
         try: data = json.loads(git(repo, "cat-file", "blob", sha).stdout.decode())
-        except ValueError: broken.append(f"{fn} is not valid JSON, so claudeMdExcludes cannot be judged"); continue
+        except ValueError: broken.append(f"{show(fn)} is not valid JSON, so claudeMdExcludes cannot be judged"); continue
         if not isinstance(data, dict) or "claudeMdExcludes" not in data: continue
         ex = data["claudeMdExcludes"]
         if not isinstance(ex, list) or not all(isinstance(x, str) for x in ex):
-            broken.append(f"{fn}: claudeMdExcludes is not a list of strings, so it cannot be judged"); continue
-        for pat in ex:
-            if "rules" in pat.lower() or any(fnmatch.fnmatchcase(f"/repo/{DEST}/{n}", pat) for n in names):
-                reds.append(f"{fn}: claudeMdExcludes entry '{show(pat)}' could exclude the files in {DEST}/ (so Claude may not load them)")
+            broken.append(f"{show(fn)}: claudeMdExcludes is not a list of strings, so it cannot be judged"); continue
+        if ex: reds.append(f"{show(fn)}: claudeMdExcludes has {len(ex)} entr{'y' if len(ex) == 1 else 'ies'}; any entry could exclude the files in {DEST}/ (so Claude may not load them), so none is allowed in a committed project-layer file")
     return broken, reds
 
 def cmd_templates(a):
@@ -162,7 +168,7 @@ def cmd_check(a):
         for n in sorted(tpl):
             if n not in seen: reds.append(f"{n}: missing")
         reds += bad_attrs(repo, [DEST + "/" + s for s in sorted(seen)])
-        b2, r2 = excludes(repo, sorted(set(tpl) | {STAMP}))
+        b2, r2 = excludes(repo)
         reds += r2; broken += b2
         if STAMP not in seen: broken.append(f"{STAMP} (the stamp) is missing")
         elif stamp is not None:
