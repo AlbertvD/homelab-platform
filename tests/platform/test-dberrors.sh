@@ -140,6 +140,9 @@ P 21 <<'EOF'
   const res = await supabase.from('t').select();
   unwrap(res);
 EOF
+P 22 <<'EOF'
+  await supabase.auth.signOut();
+EOF
 commit "$d"; PL="$d"
 p=$(mkpol plants "$(dcfg)"); out=$(bash "$CHECKS/dberrors.sh" "$PL" --policy-dir "$p" 2>&1); rc=$?; printf '%s\n' "$out" > "$T/plants.out"
 [ "$rc" -eq 1 ] && ok "plants: the repo goes red (exit 1)" || { bad "plants: want exit 1, got $rc"; tail -12 "$T/plants.out"; }
@@ -147,7 +150,7 @@ found "plants: typescript version and where it comes from are printed" "$T/plant
 found "plants: the supabase packages found are printed" "$T/plants.out" "@supabase/supabase-js"
 for pl in "01 destructure-no-error" "02 error-unread" "03 console-only" "04 bare-await" "05 unawaited" "06 then-no-error" \
           "08 result-no-error" "09 destructure-no-error" "11 empty-branch" "13 return-only" "15 console-only" \
-          "16 console-only" "17 destructure-no-error" "18 bare-await" "19 destructure-no-error" "20 then-no-error" "21 passed-unhandled"; do
+          "16 console-only" "17 destructure-no-error" "18 bare-await" "19 destructure-no-error" "20 then-no-error" "21 passed-unhandled" "22 bare-await"; do
   set -- $pl; found "plant $1 ($2) is found at line 3" "$T/plants.out" "src/p$1\\.ts:3: \\[$2\\]"
 done
 found "plant 14 (bare await in try/catch, which never runs for a database error) is found at line 4" "$T/plants.out" "src/p14\\.ts:4: \\[bare-await\\]"
@@ -157,11 +160,12 @@ found "plant 10 (untyped client) is judged by name and found" "$T/plants.out" "s
 found "plant 12 (wrapper, F3): the await of a repo function that returns a supabase result is judged" "$T/plants.out" "src/p12\\.ts:4: \\[destructure-no-error\\]"
 ! grep -qE "src/p12\.ts:2:" "$T/plants.out" && ok "plant 12: the wrapper definition itself (returned) is not a violation" || bad "plant 12: the returned builder was flagged"
 found "the count of sites judged by name is printed (F4/S9: 'N sites judged by name')" "$T/plants.out" "1 sites judged by name"
-found "plants: the solution tsconfig finds the sites (F1: not 0), 23 in all" "$T/plants.out" "sites: 23"
+found "plants: the solution tsconfig finds the sites (F1: not 0), 24 in all" "$T/plants.out" "sites: 24"
 found "the failure prints a copyable key" "$T/plants.out" "key \\(copy into platform-old-cases/dberrors\\.txt\\): fn01: from\\('t'\\)\\.select: destructure-no-error"
 found "the key has the table literal and the form" "$T/plants.out" "key .*: fn04: from\\('t'\\)\\.delete\\.eq: bare-await"
 found "the limits are printed on every run, including the global-handler one (F5)" "$T/plants.out" "a thrown error is only visible if the app has a global handler"
 found "the limits name the error-read-to-skip case" "$T/plants.out" "if \\(!err\\)"
+found "the limits say a logger that only logs is a false green" "$T/plants.out" "logger.*only logs"
 found "the limits name Deno edge functions with URL imports (F7)" "$T/plants.out" "Deno"
 found "scope is printed with the excludes and their globs" "$T/plants.out" "scope: paths=.*exclude="
 

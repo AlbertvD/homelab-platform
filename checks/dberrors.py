@@ -26,6 +26,7 @@ MARKER_RE = re.compile(r"db-error-ok:(.*)", re.S)
 LIMITS = ("limits: C6 proves that `error` is read where a database result is judged; it does not prove the user is told; "
           "a thrown error is only visible if the app has a global handler (an error boundary and an unhandledrejection handler). "
           "Not detected: an error read only to skip a step (`if (!err) {...}` with no else), callers of a returned result, "
+          "a handler (checks.dberrors.handlers, or any logger.* call) that only logs: it counts as handled, so a logger that only logs is a false green, "
           "a handler outside checks.dberrors.handlers, untyped clients beyond the by-name fallback (a call named from or rpc that "
           "returns any is judged by name and counted), a result passed on in a way the check cannot follow (flagged as passed-unhandled), "
           "Promise.allSettled, a builder stored and never awaited, JavaScript files, Deno edge functions with URL imports "

@@ -83,7 +83,7 @@ function analyse(sf, rel, chk) {
 
   // does the awaited type hold data and error
   const respMembers = t => { let aw; try { aw = chk.getAwaitedType(t) } catch { return [] } if (!aw) return []; return aw.isUnion() ? aw.types : [aw] }
-  const hasDataError = t => respMembers(t).some(x => x.getProperty('error') && x.getProperty('data'))
+  const hasDataError = t => respMembers(t).some(x => x.getProperty('error'))   // owner decision: any awaited supabase result with an error field (auth.signOut() has only error)
   const sbDeclared = t => respMembers(t).some(x => declaredInSb(x.aliasSymbol) || declaredInSb(x.getSymbol()))
   const sigPkg = n => { // (a): package of the signature's declaration
     let sig; try { sig = chk.getResolvedSignature(n) } catch { return null }
@@ -257,7 +257,7 @@ function analyse(sf, rel, chk) {
     if (ts.isCallExpression(e) && isResultCall(e)) return
     if (!(ts.isCallExpression(e) || ts.isIdentifier(e) || ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e))) return
     const t = chk.getTypeAtLocation(e)
-    if (!t.getProperty('then') || !sbDeclared(t) || !hasDataError(t)) return   // the brief's rule: awaited type has data and error (auth.signOut() has only error: see the report)
+    if (!t.getProperty('then') || !sbDeclared(t) || !hasDataError(t)) return
     const { n: p, aw } = strip(e)
     if (seenB.has(e)) return; seenB.add(e)
     const r = classifyOuter(p, aw)

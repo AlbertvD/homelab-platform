@@ -192,10 +192,12 @@ These are not closed; the gate says so on every run or here.
   cannot follow, can hide a handler on a non-control tag (raw controls are still counted). `<input type="hidden">`
   written as a literal is exempt. A `controls-ok:` marker can be added by a branch for itself, as in C2: the summary
   row lists every added one.
-- **C6.** It proves that `error` is read where a database result is judged, not that the user is told. A thrown
+- **C6.** It proves that `error` is read where a database result is judged, not that the user is told. A handler
+  named in `handlers`, or a `logger.*(error)` call, counts as handled even if it only logs: a logger that only logs is
+  a false green (printed on every run). A thrown
   error is only visible if the app has a global handler (an error boundary and an `unhandledrejection` handler).
   *Sites* are judged by type: a call whose signature is declared in `node_modules/@supabase/*` and whose awaited type
-  has `data` and `error` (postgrest, `.rpc()`, auth including `getSession`, storage, functions), at the top of its
+  has an `error` field (postgrest, `.rpc()`, auth including `getSession`, storage, functions), at the top of its
   chain; plus every `await`, `.then` or `Promise.all` element whose awaited type is declared in `@supabase/*`, wherever
   the called function is declared (a repo wrapper). A call named `from` or `rpc` that returns `any` (a repo-declared
   client interface) is judged by name and counted in every run ("N sites judged by name"). *Handled* means: `error`
