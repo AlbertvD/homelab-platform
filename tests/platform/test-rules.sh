@@ -55,6 +55,8 @@ run_expect "no argument -> 2" 2 "usage" INST
 run_expect "not a directory -> 2" 2 "usage|not a directory" INST "$T/nope"
 run_expect "two arguments -> 2" 2 "usage|unexpected" INST "$d" "$d"
 run_expect "unknown option -> 2" 2 "unknown" INST --force "$d"
+mkdir -p "$d/sub"; run_expect "a subdirectory of a repo (not the repo root) -> 2" 2 "top of its git work tree" INST "$d/sub"
+[ ! -e "$d/sub/.claude" ] && [ ! -e "$d/.claude" ] && ok "  nothing written" || bad "  wrote under the repo"
 run_expect "a plain directory that is not a git repo -> 2" 2 "git" INST "$T/nogit"
 for which in .claude .claude/rules "$RD"; do
   d=$(mkrepo r3); echo x > "$d/README.md"; commit "$d"; tgt="$T/elsewhere"; rm -rf "${tgt:?}"; mkdir -p "$tgt"
@@ -102,6 +104,34 @@ red ".claude is a symlink -> 1" 1 "symlink" "rm -rf $T/cc; mv .claude $T/cc; ln 
 red "the whole directory removed -> 1" 1 "(missing|not found)" "git rm -rq .claude"
 red "executable bit alone is not a byte difference -> 0" 0 "PASS" "chmod +x $RD/a.md; git update-index --chmod=+x $RD/a.md"
 red "an empty directory is not committed by git -> 0" 0 "PASS" "mkdir -p $RD/emptydir"
+
+echo "== C8: case variants, attributes, claudeMdExcludes, two reds at once"
+# redi: the mutation edits the index directly (on a case-insensitive disk 'git add -A' would drop a case-variant path)
+redi() { local name="$1" want="$2" pat="$3" mut="$4" d; d=$(consumer "redi"); ( cd "$d" && eval "$mut" ) >/dev/null 2>&1; git_ "$d" commit -q -m mutate >/dev/null 2>&1
+  run_expect "$name" "$want" "$pat" C8 "$d" --policy-dir "$p"; }
+BL='$(echo evil | git hash-object -w --stdin)'
+redi "a case-variant folder PLATFORM next to a correct install -> 1, names the path" 1 "PLATFORM.*(case|variant)" "git update-index --add --cacheinfo 100644,$BL,.claude/rules/PLATFORM/x.md"
+redi "a case-variant .Claude/rules/platform -> 1" 1 "\.Claude.*(case|variant)" "git update-index --add --cacheinfo 100644,$BL,.Claude/rules/platform/x.md"
+redi "a case-variant .claude/Rules -> 1" 1 "Rules.*(case|variant)" "git update-index --add --cacheinfo 100644,$BL,.claude/Rules/platform/x.md"
+redi "a case-variant .Claude/notes.md (only the first level differs) -> 1" 1 "\.Claude/notes\.md.*(case|variant)" "git update-index --add --cacheinfo 100644,$BL,.Claude/notes.md"
+redi "a case-variant .claude/Rules/mine.md (only the second level differs) -> 1" 1 "Rules/mine\.md.*(case|variant)" "git update-index --add --cacheinfo 100644,$BL,.claude/Rules/mine.md"
+redi "a path with a similar name that is not a case variant is fine -> 0" 0 "PASS" "git update-index --add --cacheinfo 100644,$BL,.claude/rules/platform-notes/x.md"
+redi "working-tree-encoding on .claude/** -> 1, names the attribute" 1 "working-tree-encoding" "printf '.claude/** working-tree-encoding=UTF-16LE\n' > .gitattributes; git add .gitattributes"
+red "a filter on *.md -> 1" 1 "filter" "printf '*.md filter=x\n' > .gitattributes"
+red "ident on the rule files -> 1" 1 "ident" "printf '%s\n' '.claude/rules/platform/* ident' > .gitattributes"
+red "eol alone is allowed -> 0" 0 "PASS" "printf '*.md text eol=crlf\n' > .gitattributes"
+red "an attribute outside the rule files (src/**) is allowed -> 0" 0 "PASS" "printf 'src/** filter=x\n' > .gitattributes"
+red "claudeMdExcludes matching platform/ in .claude/settings.json -> 1" 1 "claudeMdExcludes" "printf '{\"claudeMdExcludes\":[\"**/.claude/rules/platform/**\"]}' > .claude/settings.json"
+red "claudeMdExcludes with an absolute rules/** pattern -> 1" 1 "claudeMdExcludes" "printf '{\"claudeMdExcludes\":[\"/x/.claude/rules/**\"]}' > .claude/settings.json"
+red "claudeMdExcludes naming 'rules' in any form -> 1" 1 "claudeMdExcludes" "printf '{\"claudeMdExcludes\":[\"nothing-like-a-glob-rules\"]}' > .claude/settings.json"
+redi "claudeMdExcludes in a committed settings.local.json -> 1" 1 "claudeMdExcludes" "printf '{\"claudeMdExcludes\":[\"**/platform/**\"]}' > .claude/settings.local.json; git add -f .claude/settings.local.json"
+red "claudeMdExcludes for another CLAUDE.md only -> 0" 0 "PASS" "printf '{\"claudeMdExcludes\":[\"**/other-team/CLAUDE.md\"],\"permissions\":{}}' > .claude/settings.json"
+red "settings.json without claudeMdExcludes -> 0" 0 "PASS" "printf '{\"permissions\":{}}' > .claude/settings.json"
+red "settings.json that is not JSON -> 2 (cannot judge)" 2 "settings.json" "printf '{ nope' > .claude/settings.json"
+red "claudeMdExcludes that is not a list of strings -> 2" 2 "claudeMdExcludes" "printf '{\"claudeMdExcludes\":\"x\"}' > .claude/settings.json"
+red "two reds in one run: both files named" 1 "a\.md.*" "echo x >> $RD/a.md; echo x >> $RD/b.md"
+d=$(consumer two); echo x >> "$d/$RD/a.md"; echo x >> "$d/$RD/b.md"; commit "$d" m >/dev/null; out=$(C8 "$d" --policy-dir "$p" 2>&1)
+printf '%s' "$out" | grep -q "a.md" && printf '%s' "$out" | grep -q "b.md" && ok "  both differing files are printed" || { bad "  only one red printed"; printf '%s\n' "$out"; }
 
 echo "== C8 stamp (not a red condition; a bad stamp is exit 2)"
 red "stamp names another commit, content equal -> 0 (the pin moved, the rules did not)" 0 "PASS" "echo $(printf '%040d' 7) > $RD/.platform-version"

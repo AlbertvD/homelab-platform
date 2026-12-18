@@ -79,7 +79,10 @@ for c in ("config", *CHECKS):
 check("gate: first step is the tool preflight", "preflight" in jobs["gate"]["steps"][0].get("name", "").lower())
 check("resolve-platform: the runner refusal is the first step, before anything is checked out (V8-11)", "runner" in jobs["resolve-platform"]["steps"][0].get("name", "").lower() and "run" in jobs["resolve-platform"]["steps"][0] and not any("checkout" in str(s.get("uses", "")) for s in jobs["resolve-platform"]["steps"]))
 pre = [jobs[j]["steps"][0]["run"] for j in ("config", *CHECKS, "gate")]
-check("the preflight text is identical in all the jobs", len(set(pre)) == 1)
+pre_other = [jobs[j]["steps"][0]["run"] for j in ("config", *[c for c in CHECKS if c != "rules"], "gate")]
+check("the preflight text is identical in all the jobs except rules", len(set(pre_other)) == 1)
+rp = jobs["rules"]["steps"][0]["run"]
+check("rules: its own preflight asks for what C8 and the policy read use (python3 git tar awk sed grep mktemp readlink), not curl or sha256sum", all(t in rp for t in ("python3", "git", "tar", "awk", "sed", "grep", "mktemp", "readlink")) and "curl" not in rp and "sha256sum" not in rp)
 for c in CHECKS:
     body = "\n".join(runs(c))
     check(f"{c}: runs gate-run.sh {c} with --event-file, --expect from the config job's policy_sha", f"checks/gate-run.sh {c} app" in body and '--event-file "$GITHUB_EVENT_PATH"' in body and '--expect "$POLICY_SHA"' in body and any(sq(s.get("env", {}).get("POLICY_SHA")) == "${{needs.config.outputs.policy_sha}}" for s in jobs[c]["steps"]))

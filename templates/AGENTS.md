@@ -5,7 +5,7 @@ Work here follows the shared platform rules. Read them before changing anything.
 ## Where things are
 - Rules for the three roles: `docs/guidance/roles.md` in the platform repo, at the commit this repo pins in its CI workflow (`uses: …/homelab-platform/…@<commit>`). Handoff mechanics: `docs/guidance/handoff.md`. Skeletons: `templates/handoff/`.
 - Review checklist: `REVIEW.md` in the platform repo, at the same pinned commit. Reviewers work through it in order.
-- Platform rules for agents that do not read `.claude/rules/`: read `.claude/rules/platform/stack.md` always, and the others in that folder when you touch the files their `paths:` names. Do not edit them: the gate (C8) compares them with the platform's copy. A rule file of this repo's own, outside `platform/`, that names a platform rule replaces it for this repo.
+- Platform rules for agents that do not read `.claude/rules/`: read `.claude/rules/platform/stack.md` always, and the others in that folder when you touch the files their `paths:` names. Do not edit them: when `checks.rules` is enforce, the gate (C8) compares them with the platform's copy. A rule file of this repo's own, outside `platform/`, that names a platform rule replaces it for this repo.
 - This repo's own facts for the checks (folders, commands, each check's mode) live in `platform.config.json`, defined in the platform's `docs/gate.md`. Read them there; they are not repeated here.
 
 ## Run the checks locally

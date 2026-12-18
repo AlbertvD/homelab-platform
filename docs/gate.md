@@ -10,8 +10,8 @@ passed.
 | C2 destructive operations | `destructive` | scans the current content of configured paths for `DROP TABLE`, `rm -rf /`, force pushes and the like | 5 min |
 | C5 typecheck, tests, build | `build` | the lockfile's TypeScript, then the configured commands, with node and bun fetched and verified | 20 min |
 | C6 database errors may not be ignored | `dberrors` | the repo's own TypeScript reads the types of `@supabase/*` and judges every database result: its `error` must be handled (see "C6" below). Own job: pinned node and bun, frozen `--ignore-scripts` install, no repo command | 10 min |
-| C8 rules equal the platform's | `rules` | only for a repo that opts in (`checks.rules`): `.claude/rules/platform/` holds exactly the platform's `templates/rules` at the gate's own commit, as committed files (see "C8" below). Reads git objects only: no repo code, no tool fetch | 5 min |
 | C7 controls come from the component library | `controls` | scans the current content of configured paths for hand-built controls (`<button>`, `<input>`, `<select>`, `<textarea>`, a handler or `role="button"` on another lowercase tag, `createElement` of those, any `.jsx`) | 5 min |
+| C8 rules equal the platform's | `rules` | only for a repo that opts in (`checks.rules`): `.claude/rules/platform/` holds exactly the platform's `templates/rules` at the gate's own commit, as committed files (see "C8" below). Reads git objects only: no repo code, no tool fetch | 5 min |
 
 ## Connect an app repo
 
@@ -52,7 +52,7 @@ Rules for the caller side (they are what makes "only a commit that passed can de
   `always()`, `!failure()` or `!cancelled()` on their own: a skipped gate would then let the image build.
 - The image job is in the same workflow as the `gate` call. No `workflow_run` hand-over, and no `paths-ignore` on the
   push trigger (a push that skips the workflow skips the gate).
-- `needs: gate` means the whole called workflow: its seven jobs (`resolve-platform`, `config`, `secrets`,
+- `needs: gate` means the whole called workflow: its nine jobs (`resolve-platform`, `config`, `secrets`,
   `destructive`, `build`, `controls`, `dberrors`, `rules`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
   `success`.
 - Deploy on push to the default branch only. A pull request runs the gate and builds nothing.
@@ -228,8 +228,9 @@ These are not closed; the gate says so on every run or here.
   installs (frozen, `--ignore-scripts`, same trust as C5); it is the only repo code C6 runs, and it runs before
   anything else from the repo (C6 runs no command from the repo).
 - **C8.** It compares **committed** files (git objects at HEAD, read under a clean environment), so an uncommitted
-  edit of a rule file is not seen, and a line-ending filter in the repo's `.gitattributes` cannot cause or hide a
-  difference. It proves the rule *text* is the platform's, not that anyone follows it: the "enforced by" claims in the
+  edit of a rule file is not seen, and a line-ending filter in the repo's `.gitattributes` cannot make the check see other bytes than
+  the committed ones. What an agent *reads* can still differ, so C8 is also red when `.gitattributes` sets
+  `working-tree-encoding`, `filter` or `ident` on a file in the folder (plain `eol` is allowed). It is also red for a path that case-folds to `.claude`, `.claude/rules` or `.claude/rules/platform` without being it (on a case-insensitive disk it lands in the same folder and loads as a rule), and for a committed `.claude/settings.json` or `settings.local.json` whose `claudeMdExcludes` could exclude the folder. Claude Code says only that those patterns are matched "against absolute file paths using glob syntax", so the check is wide: an entry is red if it contains `rules` or fnmatch (where `*` crosses `/`) matches a file under `.claude/rules/platform/`. **C8 proves the files are present and not excluded at the project layer; user, local (uncommitted) and managed settings, and a repo rule that overrides, are not visible.** It proves the rule *text* is the platform's, not that anyone follows it: the "enforced by" claims in the
   rules are checked only for the existence of the check id (`tests/platform/test-rules-claims.py`). Byte equality
   leaves no room for a per-repo value in a platform file (a different `paths:`, a repo's own folder names); such a
   rule needs a repo-owned sibling file or, later, a rendered template (see `docs/later.md`, C3).

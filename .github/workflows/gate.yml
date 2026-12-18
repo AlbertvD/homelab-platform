@@ -357,10 +357,9 @@ jobs:
       - name: Tool preflight (the runner image has what the gate needs)
         run: |
           missing=""
-          for t in python3 git curl tar awk sed grep mktemp readlink; do
+          for t in python3 git tar awk sed grep mktemp readlink; do
             command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
           done
-          command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing="$missing sha256sum-or-shasum"
           if [ -n "$missing" ]; then
             echo "::error::this runner image lacks:$missing (the gate cannot run here)"
             exit 2

@@ -43,6 +43,7 @@ for r in rules:
     check(f"{r.name}: every C<n> it names is a check the gate has", all("C" + i in by_id for i in ids), str(ids))
     check(f"{r.name}: has the fixed override sentence", OVERRIDE in t)
     check(f"{r.name}: does not say 'overridable'", "overridable" not in t.lower())
+    check(f"{r.name}: the do-not-edit sentence says C8 fails only when `checks.rules` is enforce", "when `checks.rules` is enforce" in t)
     body = [l for l in t.splitlines() if l.startswith("- ") and "`checks/tools.tsv`" not in l]
     if r.name != "stack.md":
         miss = [l[:60] for l in body if not (re.search(r"[Ee]nforced by C\d", l) or re.search(r"[Nn]ot enforced", l))]
@@ -60,6 +61,10 @@ st = (ROOT / "templates/rules/stack.md").read_text()
 check("stack.md names learning-indonesian's Mantine exception", "learning-indonesian" in st and "Mantine" in st)
 check("stack.md says what tools.tsv holds and that library versions are not enforced", all(w in st for w in ("gitleaks", "node", "bun", "semgrep", "git", "not library versions", "not enforced")) or ("does not hold library versions" in st))
 ag = (ROOT / "templates/AGENTS.md").read_text()
+check("AGENTS.md template says C8 compares only when `checks.rules` is enforce", "when `checks.rules` is enforce" in ag)
+for r, words in {"ui.md": ["role set through a variable", "regex literal"], "app-code.md": ["exclude", "old cases", "db-error-ok:"], "testing.md": ["expect(x)", "matcher"], "stack.md": ["not excluded", "user, local and managed settings"]}.items():
+    tt = (ROOT / "templates/rules" / r).read_text()
+    check(f"{r}: names the limits the final review asked for ({', '.join(words)})", all(w in tt for w in words))
 check("AGENTS.md template points non-Claude agents at .claude/rules/platform/ (stack.md always, others by paths:)", ".claude/rules/platform/stack.md" in ag and "paths:" in ag)
 print(f"\nrules-claims: {PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

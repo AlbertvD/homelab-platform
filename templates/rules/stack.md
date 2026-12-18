@@ -1,6 +1,6 @@
 # Stack
 
-This file is a copy of the platform's rule file: do not edit it here (C8 fails on any change). A rule in `.claude/rules/*.md` outside `platform/` that names a rule of this file replaces that rule for this repo.
+This file is a copy of the platform's rule file: do not edit it here (when `checks.rules` is enforce, C8 fails on any change). A rule in `.claude/rules/*.md` outside `platform/` that names a rule of this file replaces that rule for this repo.
 
 Each rule line below says "enforced by C<n> (scope)" or "not enforced". Where it says "not enforced", nothing in the gate catches a break.
 
@@ -16,4 +16,4 @@ Each rule line below says "enforced by C<n> (scope)" or "not enforced". Where it
 - C5 typecheck, tests, build: the configured commands; tests only as `testing.md` says.
 - C6 database errors: a Supabase result whose `error` is not handled, in configured paths.
 - C7 controls: hand-built controls, in configured paths. See `ui.md`.
-- C8 rules: these files must equal the platform's copy at the pinned commit. Fix: run `checks/install-rules.sh <repo-dir>` from the platform at that commit and commit `.claude/rules/platform/`.
+- C8 rules: when `checks.rules` is enforce, these files must equal the platform's copy at the pinned commit. C8 proves the files are present and not excluded at the project layer; user, local and managed settings, and a repo rule that overrides, are not visible. Fix: run `checks/install-rules.sh <repo-dir>` from the platform at that commit and commit `.claude/rules/platform/`.

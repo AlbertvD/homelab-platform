@@ -13,9 +13,16 @@ The set is compared whole: a missing directory, a missing template, an extra fil
 differing blob and any entry that is a symlink or not a regular file are each red. The stamp (.platform-version, a
 40-hex commit id, written by the installer) is printed, never compared: a pin that moved with the rules unchanged is
 not a violation. A stamp that is missing or malformed means the install is broken: exit 2.
+Also red (T26 fix 1): a path anywhere in the HEAD tree that case-folds to .claude, .claude/rules or .claude/rules/platform
+(or lies under one) without being that exact path (on a case-insensitive disk it lands in the same folder and loads as a
+rule); `working-tree-encoding`, `filter` or `ident` set by .gitattributes on any file in the folder (`git check-attr
+--source=HEAD`; plain `eol` is allowed); a committed .claude/settings.json or settings.local.json whose `claudeMdExcludes`
+could exclude the folder. Claude Code matches those patterns "against absolute file paths using glob syntax" and does not
+say more, so the check is deliberately wide: an entry is red if it contains "rules", or fnmatch (where `*` also crosses
+`/`) matches a path under .claude/rules/platform/. User, local (uncommitted) and managed settings are not visible.
 .platform-version is not loaded as a rule: Claude Code discovers .md files under .claude/rules/.
 """
-import os, re, subprocess, sys
+import fnmatch, json, os, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]          # the platform checkout this script belongs to
@@ -69,6 +76,51 @@ def platform():
         names[n] = bsha
     return sha, names
 
+TARGETS = (".claude", ".claude/rules", DEST)
+def case_variants(repo):
+    out = []
+    r = git(repo, "ls-tree", "-r", "--name-only", "-z", "HEAD")
+    for path in r.stdout.decode(errors="surrogateescape").split("\0"):
+        parts = path.split("/")
+        for k in range(1, min(3, len(parts)) + 1):
+            pre = "/".join(parts[:k])
+            if pre.casefold() == TARGETS[k - 1].casefold() and pre != TARGETS[k - 1]:
+                out.append(f"{show(path)}: its folder '{show(pre)}' is a case variant of '{TARGETS[k - 1]}' (it lands in the same folder on a case-insensitive disk and would load as a rule)")
+                break
+    return list(dict.fromkeys(out))
+
+BAD_ATTRS = ("working-tree-encoding", "filter", "ident")
+def bad_attrs(repo, files):
+    out = []
+    if not files: return out
+    r = git(repo, "check-attr", "--source=HEAD", "-z", "-a", "--", *files)
+    f = r.stdout.decode(errors="surrogateescape").split("\0")
+    for i in range(0, len(f) - 2, 3):
+        path, attr, val = f[i], f[i + 1], f[i + 2]
+        if attr in BAD_ATTRS and val not in ("unspecified", "unset"):
+            out.append(f"{show(path[len(DEST) + 1:])}: .gitattributes sets {attr} on it (the checked-out file would not be the committed bytes; only plain eol is allowed)")
+    return out
+
+def excludes(repo, names):
+    """claudeMdExcludes in committed project settings -> (broken, reds)."""
+    broken, reds = [], []
+    for fn in (".claude/settings.json", ".claude/settings.local.json"):
+        e = ls_tree(repo, "HEAD", "--", fn)
+        if not e: continue
+        mode, typ, sha, _ = e[0]
+        if mode not in REGULAR or typ != "blob":
+            broken.append(f"{fn} is not a regular file, so claudeMdExcludes cannot be judged"); continue
+        try: data = json.loads(git(repo, "cat-file", "blob", sha).stdout.decode())
+        except ValueError: broken.append(f"{fn} is not valid JSON, so claudeMdExcludes cannot be judged"); continue
+        if not isinstance(data, dict) or "claudeMdExcludes" not in data: continue
+        ex = data["claudeMdExcludes"]
+        if not isinstance(ex, list) or not all(isinstance(x, str) for x in ex):
+            broken.append(f"{fn}: claudeMdExcludes is not a list of strings, so it cannot be judged"); continue
+        for pat in ex:
+            if "rules" in pat.lower() or any(fnmatch.fnmatchcase(f"/repo/{DEST}/{n}", pat) for n in names):
+                reds.append(f"{fn}: claudeMdExcludes entry '{show(pat)}' could exclude the files in {DEST}/ (so Claude may not load them)")
+    return broken, reds
+
 def cmd_templates(a):
     sha, names = platform()
     if "--require-clean" in a:
@@ -93,6 +145,7 @@ def cmd_check(a):
         if mode == "120000": reds.append(f"{p}: is a symlink; it must be a real directory"); break
         if typ != "tree": reds.append(f"{p}: is not a directory"); break
     else:
+        reds += case_variants(repo)
         have = ls_tree(repo, "-r", "HEAD", "--", DEST + "/")
         stamp = None
         seen = set()
@@ -108,6 +161,9 @@ def cmd_check(a):
             elif mode in REGULAR and bsha != tpl[rel]: reds.append(f"{show(rel)}: differs from the platform's template")
         for n in sorted(tpl):
             if n not in seen: reds.append(f"{n}: missing")
+        reds += bad_attrs(repo, [DEST + "/" + s for s in sorted(seen)])
+        b2, r2 = excludes(repo, sorted(set(tpl) | {STAMP}))
+        reds += r2; broken += b2
         if STAMP not in seen: broken.append(f"{STAMP} (the stamp) is missing")
         elif stamp is not None:
             body = git(repo, "cat-file", "blob", stamp).stdout
