@@ -1,5 +1,5 @@
-# The gate: C1 (secrets), C2 (destructive operations), C5 (typecheck, tests, build) and C7 (controls come from the
-# component library) for one app repo.
+# The gate: C1 (secrets), C2 (destructive operations), C5 (typecheck, tests, build), C7 (controls come from the
+# component library) and C6 (database errors may not be ignored) for one app repo.
 #
 # An app repo calls this workflow at one pinned commit (docs/gate.md) and makes its image job `needs: gate`.
 # The `gate` job here is green only when every check the policy expects ran and passed (checks/decide.py).
@@ -90,6 +90,7 @@ jobs:
       run_destructive: ${{ steps.decide-set.outputs.run_destructive }}
       run_build: ${{ steps.decide-set.outputs.run_build }}
       run_controls: ${{ steps.decide-set.outputs.run_controls }}
+      run_dberrors: ${{ steps.decide-set.outputs.run_dberrors }}
       policy_sha: ${{ steps.decide-set.outputs.policy_sha }}
     steps:
       - name: Tool preflight (the runner image has what the gate needs)
@@ -299,9 +300,53 @@ jobs:
           POLICY_SHA: ${{ needs.config.outputs.policy_sha }}
         run: bash platform/checks/gate-run.sh controls app --event-file "$GITHUB_EVENT_PATH" --expect "$POLICY_SHA"
 
+  # C6 has its own job (T23 F2): it needs the pinned node and bun and its own frozen --ignore-scripts install, and it
+  # must run before any repo command. In C5's job it would be skipped whenever a C5 command fails.
+  dberrors:
+    name: C6 database errors may not be ignored
+    needs: [resolve-platform, config]
+    if: needs.config.outputs.run_dberrors == 'true'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Tool preflight (the runner image has what the gate needs)
+        run: |
+          missing=""
+          for t in python3 git curl tar awk sed grep mktemp readlink; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+          done
+          command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing="$missing sha256sum-or-shasum"
+          if [ -n "$missing" ]; then
+            echo "::error::this runner image lacks:$missing (the gate cannot run here)"
+            exit 2
+          fi
+          python3 --version
+          git --version
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: AlbertvD/homelab-platform
+          ref: ${{ needs.resolve-platform.outputs.platform_sha }}
+          path: platform
+          persist-credentials: false
+      - name: Show the default branch's tip in this clone
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # Only information: policy.sh itself fails with 2 when it needs origin/<default> and it is missing.
+          git -C app rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH" || echo "origin/$DEFAULT_BRANCH is not in this clone"
+      - name: C6 database errors may not be ignored
+        env:
+          POLICY_SHA: ${{ needs.config.outputs.policy_sha }}
+        run: bash platform/checks/gate-run.sh dberrors app --event-file "$GITHUB_EVENT_PATH" --expect "$POLICY_SHA"
+
   gate:
     name: gate
-    needs: [resolve-platform, config, secrets, destructive, build, controls]
+    needs: [resolve-platform, config, secrets, destructive, build, controls, dberrors]
     # Not a bare always(): with a failed resolve-platform the platform checkout would get an empty ref and take main.
     if: always() && needs.resolve-platform.result == 'success'
     runs-on: ${{ inputs.runner }}

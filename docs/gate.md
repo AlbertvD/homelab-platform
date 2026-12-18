@@ -1,7 +1,7 @@
 # The gate
 
 `gate.yml` is a reusable workflow. An app repo calls it at one pinned commit and makes its image job wait for it.
-It runs four checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
+It runs five checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
 passed.
 
 | Check | Job id | What it does | Time limit |
@@ -9,6 +9,7 @@ passed.
 | C1 secrets | `secrets` | gitleaks over the full history, the platform's rules plus five extra key shapes | 10 min |
 | C2 destructive operations | `destructive` | scans the current content of configured paths for `DROP TABLE`, `rm -rf /`, force pushes and the like | 5 min |
 | C5 typecheck, tests, build | `build` | the lockfile's TypeScript, then the configured commands, with node and bun fetched and verified | 20 min |
+| C6 database errors may not be ignored | `dberrors` | the repo's own TypeScript reads the types of `@supabase/*` and judges every database result: its `error` must be handled (see "C6" below). Own job: pinned node and bun, frozen `--ignore-scripts` install, no repo command | 10 min |
 | C7 controls come from the component library | `controls` | scans the current content of configured paths for hand-built controls (`<button>`, `<input>`, `<select>`, `<textarea>`, a handler or `role="button"` on another lowercase tag, `createElement` of those, any `.jsx`) | 5 min |
 
 ## Connect an app repo
@@ -51,7 +52,7 @@ Rules for the caller side (they are what makes "only a commit that passed can de
 - The image job is in the same workflow as the `gate` call. No `workflow_run` hand-over, and no `paths-ignore` on the
   push trigger (a push that skips the workflow skips the gate).
 - `needs: gate` means the whole called workflow: its seven jobs (`resolve-platform`, `config`, `secrets`,
-  `destructive`, `build`, `controls`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
+  `destructive`, `build`, `controls`, `dberrors`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
   `success`.
 - Deploy on push to the default branch only. A pull request runs the gate and builds nothing.
 
@@ -99,7 +100,8 @@ push run.
     "secrets":     { "mode": "enforce", "allow": [] },
     "destructive": { "mode": "enforce", "paths": ["supabase/migrations/**", "**/*.sql"], "exclude": [{ "glob": "fixtures/**", "reason": "test data" }] },
     "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun run test"], "projects": [], "not_projects": [], "tests": { "runner": "vitest" } },
-    "controls":    { "mode": "enforce", "paths": ["src/**"], "exclude": [{ "glob": "src/components/ui/**", "reason": "the component library itself" }], "replacements": { "button": "use <Button> from components/ui" } }
+    "controls":    { "mode": "enforce", "paths": ["src/**"], "exclude": [{ "glob": "src/components/ui/**", "reason": "the component library itself" }], "replacements": { "button": "use <Button> from components/ui" } },
+    "dberrors":    { "mode": "enforce", "projects": ["tsconfig.json"], "paths": ["src/**"], "exclude": [{ "glob": "**/*.test.ts", "reason": "tests" }], "handlers": [] }
   }
 }
 ```
@@ -110,6 +112,12 @@ push run.
   make the pull request that bumps the pin and adds the key unable to go green). `enforce` needs `paths`, written as
   **directory globs** (`src/**`, never `src/**/*.tsx`): the check picks the extensions itself, so `.jsx` cannot slip
   past a glob. `exclude` entries need a reason; `replacements` (optional) is a short text per tag shown in the message.
+- `checks.dberrors` (C6) is **optional** in the same way (absent = off, "not configured"). `enforce` needs `paths`
+  (directory globs, as C7) and `projects` (the tsconfig files its programs are built from; a solution file with
+  `references` is followed with the same resolution C5 uses). `exclude` entries need a reason and are printed in
+  the run. `handlers` (optional) lists function names that may receive a result and are trusted to handle it.
+  `notifiers` (optional, default none) lists call names that tell the user (`[{"name": "toast", "reason": "..."}]`,
+  each with a reason, printed in the run): a call to one inside an `if (error)` branch counts as handling it.
 - `summary_paths` (optional) only **adds** globs to the list the top of the summary watches.
 - `checks.secrets.allow` entries have exactly `reason`, `rules` (rule ids) and `commits` (full 40-character ids).
   They hide those rules in those commits only.
@@ -126,6 +134,11 @@ push run.
   C2), or in a comment inside the opening tag. A marker in a string, or without a reason, does not allow it. A `//` in
   visible JSX text on the tag's line reads as a comment (as in C2), so a marker written there allows the tag; the
   run summary lists every added `controls-ok:` line for the reviewer.
+- C6: `platform-old-cases/dberrors.txt` (`file<TAB>count<TAB>reason<TAB>key`; key = `<function>: <chain with the table
+  literal>: <form>`, e.g. `saveItem: from('items').delete: bare-await`; the failure message prints the full key
+  to copy), or a `db-error-ok: <reason>` marker in a comment-only line directly above the **first line of the
+  statement**, or trailing on that line. One marker allows every unhandled site of that statement. The run lists
+  every marker it finds and the run summary lists every added one.
 - They apply **after merge**. A commit id names a commit: after a squash or rebase merge the id changes. Order:
   merge the pull request, then list the id the secret has **on the default branch** in a follow-up commit.
 - A pull request cannot list its own: the branch's copy of these files is not read.
@@ -181,6 +194,34 @@ These are not closed; the gate says so on every run or here.
   cannot follow, can hide a handler on a non-control tag (raw controls are still counted). `<input type="hidden">`
   written as a literal is exempt. A `controls-ok:` marker can be added by a branch for itself, as in C2: the summary
   row lists every added one.
+- **C6.** It proves that `error` is read where a database result is judged, not that the user is told. A handler
+  named in `handlers` counts as handled. The branch of `if (error)` is handled only if it does at least one of: throws;
+  returns a value that contains `error` (`return { error }` included); calls something with `error`, or an expression
+  reading it such as `error.message`, as an argument; calls a name listed in `notifiers`. `return <call>` counts as
+  `<call>; return`. So a `logger.*(error)` that only logs, or any call that receives `error` and ignores it, is a
+  false green (printed on every run), and `toast('failed')` or `setLoading(false)` without `error`, not in `notifiers`,
+  is not handled. A read of `error` inside that branch counts only as a throw, a returned value or a call
+  argument (`const m = error` and `last = error` do not). A read of `error` outside an `if (error)` branch (for
+  example `failed: !!error` passed into state) counts as handled. A thrown
+  error is only visible if the app has a global handler (an error boundary and an `unhandledrejection` handler).
+  *Sites* are judged by type: a call whose signature is declared in `node_modules/@supabase/*` and whose awaited type
+  has an `error` field (postgrest, `.rpc()`, auth including `getSession`, storage, functions), at the top of its
+  chain; plus every `await`, `.then` or `Promise.all` element whose awaited type is declared in `@supabase/*`, wherever
+  the called function is declared (a repo wrapper). A call named `from` or `rpc` that returns `any` (a repo-declared
+  client interface) is judged by name and counted in every run ("N sites judged by name"). *Handled* means: `error`
+  is read in an expression that is not only a `console.*` argument; or `throwOnError()` is in the chain; or the
+  result is returned; or it is passed to a configured handler; per element for `Promise.all`; stored results, aliases
+  and `res.error` are followed. **Not handled:** no `error` read, an empty `if (error) {}`, a branch that only logs, a
+  branch that only returns (`if (error) return null`), a branch that does none of the four things above (forms
+  `no-handling` and `return-only`), a bare `await` (also inside `try/catch`: the database client
+  does not throw), a `.then` without `error`. Exit 2 (never "0 drops") when no `@supabase` types are found, when a file
+  in `paths` is in no program of `projects`, or when 0 sites are found. Not detected: an error read only to skip a
+  step (`if (!err) {...}` with no else), what a caller does with a returned result, a handler that is not in `handlers`,
+  untyped clients beyond the by-name fallback, a builder stored and never awaited, JavaScript
+  files, Deno edge functions with URL imports, anything outside `paths`. `Promise.allSettled`: every element
+  is flagged `other`, so only a `db-error-ok:` marker allows it. The TypeScript is the one the repo's lockfile
+  installs (frozen, `--ignore-scripts`, same trust as C5); it is the only repo code C6 runs, and it runs before
+  anything else from the repo (C6 runs no command from the repo).
 - **C5.** The commands run as the same user as the check, so a command can make **later** C5 commands pass (a
   background process, files the next command trusts, system tools that user may write). Where that user has sudo
   (ubuntu-latest) or is root, a command can make the **whole C5 job** pass. Isolation is per job, not per

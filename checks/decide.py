@@ -11,7 +11,7 @@ Exit 0 = pass, 1 = the gate must fail, 2 = could not decide (bad input). 1 and 2
 What it requires (nothing is read from the checked-out repository, and nothing from a check job's outputs):
   - needs.config.result is exactly "success" (the config job validated the policy config), and
   - needs.config.outputs.run_<check> is exactly the string "true" or "false" for each of secrets,
-    destructive, build and controls (an empty, missing, differently-cased or non-string value fails: otherwise a broken
+    destructive, build, controls and dberrors (an empty, missing, differently-cased or non-string value fails: otherwise a broken
     config job would leave no check expected and the gate green with zero checks), and
   - for every check with run_<check> == "true": its job is present in needs and its result is exactly
     "success" (failure, cancelled, skipped, empty or anything else fails; a job timeout arrives as failure or
@@ -21,7 +21,7 @@ What it requires (nothing is read from the checked-out repository, and nothing f
 """
 import json, os, sys
 
-CHECKS = ["secrets", "destructive", "build", "controls"]   # job ids, equal to the check names
+CHECKS = ["secrets", "destructive", "build", "controls", "dberrors"]   # job ids, equal to the check names
 problems = []
 
 def no_dups(pairs):

@@ -420,7 +420,7 @@ for nm in CFG_ALL CFG_SECRETS_OFF; do
   run_expect "existing fixture config $nm still validates, run_controls=false" 0 "run_controls=false" V "$p" --github-output
 done
 p=$(mkpol vl "$CFG_ALL")
-out=$(V "$p" --github-output); [ "$out" = $'run_secrets=true\nrun_destructive=true\nrun_build=false\nrun_controls=false' ] && ok "--github-output prints exactly four lines, controls last" || { bad "--github-output lines"; echo "$out"; }
+out=$(V "$p" --github-output); [ "$out" = $'run_secrets=true\nrun_destructive=true\nrun_build=false\nrun_controls=false\nrun_dberrors=false' ] && ok "--github-output prints exactly five lines, dberrors last (T23)" || { bad "--github-output lines"; echo "$out"; }
 run_expect "absent controls: effective settings are off / not configured" 0 'effective.controls=.*"mode": "off".*"reason": "not configured"' V "$p"
 p=$(mkpol von "$CCFG")
 run_expect "enforce config: run_controls=true" 0 "run_controls=true" V "$p" --github-output

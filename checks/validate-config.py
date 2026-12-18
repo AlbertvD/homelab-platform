@@ -3,12 +3,13 @@
 
   validate-config.py <repo-dir>                  print run.<check>=true|false and effective settings
   validate-config.py <repo-dir> --check NAME --json   print that check's settings as JSON
-  validate-config.py <repo-dir> --github-output  print run_<check>=true|false (secrets, destructive, build, controls) (the config job appends this to GITHUB_OUTPUT)
+  validate-config.py <repo-dir> --github-output  print run_<check>=true|false (secrets, destructive, build, controls, dberrors) (the config job appends this to GITHUB_OUTPUT)
   validate-config.py <repo-dir> --all-json       print {"checks": effective settings per check, "summary_paths": [...]} (the run summary)
   validate-config.py <repo-dir> --block [--policy-sha SHA]   a short markdown "already enforced by the gate" block
 <repo-dir> is the POLICY dir (the default branch's copy), never the checked-out branch.
 Exit 0 valid, 2 invalid/missing (could not check). Unknown keys anywhere = 2.
-checks.controls (C7) is optional: absent means off with the reason "not configured"; enforce needs paths.
+checks.controls (C7) and checks.dberrors (C6) are optional: absent means off with the reason "not configured"; enforce needs paths
+(C6 also needs projects: the tsconfig files its TypeScript programs are built from).
 summary_paths (optional, top level): extra globs the run summary lists when a change touches them; it only adds to the built-in list.
 """
 import json, os, re, sys
@@ -19,9 +20,10 @@ CHECKS = {
     "destructive": {"mode", "reason", "paths", "exclude"},
     "build": {"mode", "reason", "commands", "projects", "not_projects", "node", "bun", "tests"},
     "controls": {"mode", "reason", "paths", "exclude", "replacements"},
+    "dberrors": {"mode", "reason", "projects", "paths", "exclude", "handlers", "notifiers"},
 }
 FILE_GLOB = re.compile(r"\*\.|\.(tsx|jsx|ts|js|mjs)$")   # paths of C7 are directory globs (T22 v1.2); exclude may use file patterns
-OPTIONAL = {"controls": {"mode": "off", "reason": "not configured"}}   # absent = off (T22 F1: a required key would deadlock the pin bump)
+OPTIONAL = {"controls": {"mode": "off", "reason": "not configured"}, "dberrors": {"mode": "off", "reason": "not configured"}}   # absent = off (T22 F1: a required key would deadlock the pin bump)
 errors = []
 def err(m): errors.append(m)
 
@@ -121,6 +123,17 @@ def effective(cfg):
             if not isinstance(rep, dict) or not all(isinstance(k, str) and re.fullmatch(r"[a-z][a-z0-9]*", k) and nonempty_str(v) for k, v in rep.items()):
                 err(f"{w}.replacements must be an object of lower-case tag name -> non-empty text")
             else: out["replacements"] = dict(rep)
+        if name == "dberrors":
+            if "paths" in c:
+                out["paths"] = str_list(c["paths"], w + ".paths", 1)
+                for g in out["paths"]:
+                    if FILE_GLOB.search(g): err(f"{w}.paths: '{g}' names a file pattern; paths are directory globs, not file patterns (use src/**; the check picks the extensions)")
+            elif mode == "enforce": err(f"{w}.paths is required when mode is 'enforce' (directory globs such as src/**; there is no default)")
+            if "projects" in c: out["projects"] = str_list(c["projects"], w + ".projects", 1)
+            elif mode == "enforce": err(f"{w}.projects is required when mode is 'enforce' (the tsconfig files the check builds its programs from; a solution file with references is followed)")
+            out["exclude"] = reasoned(c.get("exclude", []), w + ".exclude", "glob")
+            out["handlers"] = str_list(c.get("handlers", []), w + ".handlers")
+            out["notifiers"] = reasoned(c.get("notifiers", []), w + ".notifiers", "name")
         if name == "build":
             out["commands"] = str_list(c.get("commands", []), w + ".commands", 1) if mode == "enforce" or "commands" in c else []
             out["projects"] = str_list(c.get("projects", []), w + ".projects")
@@ -145,7 +158,7 @@ def block(res, sha):
     """The short list REVIEW.md points at, generated from the effective settings so it cannot drift from them."""
     code = lambda x: "`" + str(x).replace("`", "'") + "`"
     out = [f"**Already enforced by the gate** (generated from platform.config.json{' at ' + code(sha) if sha else ''}; reviewers: do not spend findings on these):"]
-    sec, des, bld, ctl = res["secrets"], res["destructive"], res["build"], res["controls"]
+    sec, des, bld, ctl, dbe = res["secrets"], res["destructive"], res["build"], res["controls"], res["dberrors"]
     out.append("- Secrets (C1): gitleaks over the full history, platform rules" + (f", {len(sec['allow'])} allowlist entr{'y' if len(sec['allow']) == 1 else 'ies'}" if sec["mode"] == "enforce" else "") if sec["mode"] == "enforce"
                else f"- Secrets (C1): OFF, reason: {sec['reason']}")
     if des["mode"] == "enforce":
@@ -159,6 +172,10 @@ def block(res, sha):
         out.append("- Controls come from the component library (C7): hand-built controls in " + ", ".join(code(x) for x in ctl["paths"])
                    + ("; excluded: " + ", ".join(code(e["glob"]) for e in ctl["exclude"]) if ctl["exclude"] else ""))
     else: out.append(f"- Controls come from the component library (C7): OFF, reason: {ctl['reason']}")
+    if dbe["mode"] == "enforce":
+        out.append("- Database errors may not be ignored (C6): a Supabase result whose `error` is not handled, in " + ", ".join(code(x) for x in dbe["paths"])
+                   + ("; excluded: " + ", ".join(code(e["glob"]) for e in dbe["exclude"]) if dbe["exclude"] else ""))
+    else: out.append(f"- Database errors may not be ignored (C6): OFF, reason: {dbe['reason']}")
     return "\n".join(out)
 
 def main():

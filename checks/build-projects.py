@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """List TypeScript projects for C5: every tsconfig*.json outside node_modules must be named in
 config 'projects' or 'not_projects' (with reason). Prints '<tsc-b|tsc-p> <path>' per project.
-Exit 0, or 2 when a tsconfig is unlisted / a listed path does not exist."""
+Exit 0, or 2 when a tsconfig is unlisted / a listed path does not exist.
+With --reachable (C6): print every project reachable from config 'projects' through 'references', one repo-relative
+path per line, using the same resolution as C5 (reachable_projects). Nothing else is checked."""
 import json, os, re, sys
 
 def jsonc(s):
@@ -55,6 +57,18 @@ def reachable_projects(start):
             if os.path.isfile(rp): todo.append(rp)
     return seen
 
+if "--reachable" in sys.argv[3:]:
+    out = []
+    for p in cfg["projects"]:
+        full = os.path.join(repo, p)
+        if not os.path.isfile(full):
+            print(f"COULD NOT CHECK: listed project does not exist: {p}", file=sys.stderr); sys.exit(2)
+        for q in reachable_projects(full):
+            r = os.path.relpath(q, repo)
+            if r.startswith(".."):
+                print(f"COULD NOT CHECK: project {r} is outside the repo", file=sys.stderr); sys.exit(2)
+            if r not in out: out.append(r)
+    print("\n".join(out)); sys.exit(0)
 if NOCHECK:
     node, tsc = sys.argv[sys.argv.index("--node") + 1], sys.argv[sys.argv.index("--tsc") + 1]
     bad = []
