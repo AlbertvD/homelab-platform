@@ -28,6 +28,8 @@ main() {
   echo "scope: projects (listed and referenced):"; printf '%s\n' "$PROJ" | sed 's/^/  /'
   HANDLERS=$(python3 -I -c 'import json,sys;print(json.dumps(json.loads(sys.argv[1]).get("handlers",[])))' "$CFG_JSON")
 
+  NOTIFIERS=$(python3 -I -c 'import json,sys;print(json.dumps([n["name"] for n in json.loads(sys.argv[1]).get("notifiers",[])]))' "$CFG_JSON")
+
   FETCHDIR="${CHECKS_TOOLS_DIR:-$TOOLDIR}"
   NODE=$(bash "$CHECKS_DIR/fetch-tool.sh" node "$FETCHDIR") || exit 2
   BUN=$(bash "$CHECKS_DIR/fetch-tool.sh" bun "$FETCHDIR") || exit 2
@@ -47,7 +49,7 @@ main() {
 
   # the analyser: the only thing in this job that runs code from the repo's lockfile (typescript), and the last
   ANALYSIS="$TOOLDIR/analysis.json"
-  args=("$REPO" "$ANALYSIS" "--handlers=$HANDLERS"); for p in "${PROJ_ARR[@]}"; do args+=("$p"); done
+  args=("$REPO" "$ANALYSIS" "--handlers=$HANDLERS" "--notifiers=$NOTIFIERS"); for p in "${PROJ_ARR[@]}"; do args+=("$p"); done
   if ! run node "$CHECKS_DIR/dberrors.cjs" "${args[@]}" >"$TOOLDIR/node.log" 2>&1; then
     tail -20 "$TOOLDIR/node.log" >&2; check_stop "the analyser failed (see above)"; fi
   [ -f "$ANALYSIS" ] || check_stop "the analyser wrote no result"

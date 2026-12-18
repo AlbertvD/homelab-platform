@@ -20,7 +20,7 @@ CHECKS = {
     "destructive": {"mode", "reason", "paths", "exclude"},
     "build": {"mode", "reason", "commands", "projects", "not_projects", "node", "bun", "tests"},
     "controls": {"mode", "reason", "paths", "exclude", "replacements"},
-    "dberrors": {"mode", "reason", "projects", "paths", "exclude", "handlers"},
+    "dberrors": {"mode", "reason", "projects", "paths", "exclude", "handlers", "notifiers"},
 }
 FILE_GLOB = re.compile(r"\*\.|\.(tsx|jsx|ts|js|mjs)$")   # paths of C7 are directory globs (T22 v1.2); exclude may use file patterns
 OPTIONAL = {"controls": {"mode": "off", "reason": "not configured"}, "dberrors": {"mode": "off", "reason": "not configured"}}   # absent = off (T22 F1: a required key would deadlock the pin bump)
@@ -133,6 +133,7 @@ def effective(cfg):
             elif mode == "enforce": err(f"{w}.projects is required when mode is 'enforce' (the tsconfig files the check builds its programs from; a solution file with references is followed)")
             out["exclude"] = reasoned(c.get("exclude", []), w + ".exclude", "glob")
             out["handlers"] = str_list(c.get("handlers", []), w + ".handlers")
+            out["notifiers"] = reasoned(c.get("notifiers", []), w + ".notifiers", "name")
         if name == "build":
             out["commands"] = str_list(c.get("commands", []), w + ".commands", 1) if mode == "enforce" or "commands" in c else []
             out["projects"] = str_list(c.get("projects", []), w + ".projects")

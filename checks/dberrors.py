@@ -25,13 +25,16 @@ MARKER_RE = re.compile(r"db-error-ok:(.*)", re.S)
 
 LIMITS = ("limits: C6 proves that `error` is read where a database result is judged; it does not prove the user is told; "
           "a thrown error is only visible if the app has a global handler (an error boundary and an unhandledrejection handler). "
+          "The branch of `if (error)` is handled when it throws, returns a value that contains error, calls something with error "
+          "(or an expression reading it) as an argument, or calls a name in checks.dberrors.notifiers; nothing else is. So a logger.*(error) "
+          "call that only logs is a false green, as is any call that receives error and ignores it, and a toast or setState without "
+          "error that is not in notifiers is not handled. "
           "Not detected: an error read only to skip a step (`if (!err) {...}` with no else), callers of a returned result, "
-          "a handler (checks.dberrors.handlers, or any logger.* call) that only logs: it counts as handled, so a logger that only logs is a false green, "
           "a handler outside checks.dberrors.handlers, untyped clients beyond the by-name fallback (a call named from or rpc that "
           "returns any is judged by name and counted), a result passed on in a way the check cannot follow (flagged as passed-unhandled), "
-          "Promise.allSettled, a builder stored and never awaited, JavaScript files, Deno edge functions with URL imports "
+          "a builder stored and never awaited, JavaScript files, Deno edge functions with URL imports "
           "(untyped, outside node_modules), anything outside the configured paths (excluded paths are listed with their reasons; "
-          "see checks/dberrors.cjs header)")
+          "see checks/dberrors.cjs header). Promise.allSettled: every element is flagged `other` and only a marker allows it")
 
 
 def marker_reason(comment):
@@ -134,6 +137,7 @@ def main():
     scope = [f for f in matched if not any(x.match(f) for x, _ in exc)]
     print(f"scope: paths={cfg['paths']} exclude={[e['glob'] for e in cfg.get('exclude', [])]} files matched={len(matched)} in scope={len(scope)}")
     for e in cfg.get("exclude", []): print(f"  excluded: {e['glob']} ({e['reason']})")
+    for n in cfg.get("notifiers", []): print(f"  notifier: {n['name']} ({n['reason']})")
     if not scope:
         print("COULD NOT CHECK: no TypeScript file is left under the configured paths (0 files in scope)", file=sys.stderr)
         print("  fix: set checks.dberrors.paths to what this repo has (directory globs such as src/**)", file=sys.stderr); return 2

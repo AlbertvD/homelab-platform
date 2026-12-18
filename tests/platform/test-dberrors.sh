@@ -32,7 +32,9 @@ export const supabase = createClient('http://localhost:54321', 'anon-key');
 export declare function use(...a: unknown[]): void;
 export declare function toast(m: string): void;
 export declare function onFail(e: unknown): void;
-export declare function unwrap<T>(r: T): T;"
+export declare function unwrap<T>(r: T): T;
+export declare function setLoading(b: boolean): void;
+export declare const log: { error(e: unknown): void };"
 
 # mkfx <name> [template] -> a git repo with the template's package.json and bun.lock, a tsconfig and src/db.ts
 mkfx() {
@@ -40,14 +42,14 @@ mkfx() {
   cp "$T/$tpl/package.json" "$T/$tpl/bun.lock" "$d/"; printf '%s\n' "$TSC_PLAIN" > "$d/tsconfig.json"
   mkdir -p "$d/src"; printf '%s\n' "$DB_TS" > "$d/src/db.ts"; echo "$d"
 }
-# dcfg <projects-json> <exclude-json> <handlers-json>  -> the policy config text
+# dcfg <projects-json> <exclude-json> <handlers-json> <notifiers-json>  -> the policy config text
 dcfg() {
-  local pj='["tsconfig.json"]' ex='[{"glob":"**/*.test.ts","reason":"tests"},{"glob":"**/*.d.ts","reason":"declarations"}]' hd='[]'
-  [ $# -lt 1 ] || pj="$1"; [ $# -lt 2 ] || ex="$2"; [ $# -lt 3 ] || hd="$3"
-  printf '{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"},"dberrors":{"mode":"enforce","projects":%s,"paths":["src/**"],"exclude":%s,"handlers":%s}}}' "$pj" "$ex" "$hd"
+  local pj='["tsconfig.json"]' ex='[{"glob":"**/*.test.ts","reason":"tests"},{"glob":"**/*.d.ts","reason":"declarations"}]' hd='[]' nt='[]'
+  [ $# -lt 1 ] || pj="$1"; [ $# -lt 2 ] || ex="$2"; [ $# -lt 3 ] || hd="$3"; [ $# -lt 4 ] || nt="$4"
+  printf '{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"},"dberrors":{"mode":"enforce","projects":%s,"paths":["src/**"],"exclude":%s,"handlers":%s,"notifiers":%s}}}' "$pj" "$ex" "$hd" "$nt"
 }
 # P <nn>  (statements on stdin; the first one is line 3 of src/pNN.ts)
-P() { { echo "import { supabase, use, toast, onFail, unwrap } from './db';"; echo "export async function fn$1() {"; cat; echo "}"; } > "$d/src/p$1.ts"; }
+P() { { echo "import { supabase, use, toast, onFail, unwrap, setLoading, log } from './db';"; echo "export async function fn$1() {"; cat; echo "}"; } > "$d/src/p$1.ts"; }
 # run <name> <want-rc> <pattern> <repo> [policy-json]  (policy dir from a config; old-cases dir if $OLD is set)
 run() {
   local name="$1" want="$2" pat="$3" repo="$4" cj="${5:-$(dcfg)}" p; p=$(mkpol "d$RANDOM$RANDOM" "$cj")
@@ -168,6 +170,8 @@ found "the limits name the error-read-to-skip case" "$T/plants.out" "if \\(!err\
 found "the limits say a logger that only logs is a false green" "$T/plants.out" "logger.*only logs"
 found "the limits name Deno edge functions with URL imports (F7)" "$T/plants.out" "Deno"
 found "scope is printed with the excludes and their globs" "$T/plants.out" "scope: paths=.*exclude="
+found "the limits state the handled rule for an if (error) branch (T23 fix 2)" "$T/plants.out" "calls something with error .*as an argument.*notifiers"
+found "the limits say what Promise.allSettled really does (every element flagged other)" "$T/plants.out" "allSettled.*other"
 
 echo "== C6 clean cases: one repo, exact site count"
 d=$(mkfx clean)
@@ -244,7 +248,7 @@ export async function c08() {
   const { error } = await supabase.from('t').delete().eq('id', 1);
   if (error) { onFail(error); }
   const r = await supabase.from('t').delete().eq('id', 2);
-  if (r.error) { toast('failed'); return; }
+  if (r.error) { toast(r.error.message); return; }
 }
 EOF
 cat > "$d/src/c09.ts" <<'EOF'
@@ -291,6 +295,109 @@ EOF
 commit "$d"; CL="$d"
 run "clean: every clean case passes (exit 0), with exactly 18 sites judged" 0 "PASS.*sites: 18" "$d"
 run "clean: the excluded test file is not judged (the exclude and its reason are in the scope line)" 0 "exclude=.*\\*\\*/\\*\\.test\\.ts" "$d"
+
+echo "== C6 fix round 1: shorthand reads, the handled rule of an if (error) branch, surviving mutants"
+d=$(mkfx fix1)
+HEAD3="  const { data, error } = await supabase.from('t').select();"
+Q() { { echo "$HEAD3"; cat; } | P "$1"; }   # Q <nn> (the lines after the destructure on stdin)
+# unhandled: the branch does not throw, return the error, or pass it on
+Q 01 <<'EOF'
+  if (error) setLoading(false);
+  use(data);
+EOF
+Q 02 <<'EOF'
+  if (error) { setLoading(false); return }
+  use(data);
+EOF
+Q 03 <<'EOF'
+  if (error) { toast('x') }
+  use(data);
+EOF
+Q 04 <<'EOF'
+  if (error) return toast('failed');
+  use(data);
+EOF
+Q 05 <<'EOF'
+  if (!error) { use(data) } else { setLoading(false) }
+EOF
+P 06 <<'EOF'
+  const [a, b] = await Promise.all([supabase.from('a').select(), supabase.from('b').select()]);
+  if (a.error) throw a.error;
+  use(a.data, b.data);
+EOF
+P 07 <<'EOF'
+  use(await supabase.from('t').select());
+EOF
+P 08 <<'EOF'
+  await Promise.allSettled([supabase.from('t').select()]);
+EOF
+Q 09 <<'EOF'
+  if (error) { console.error(error); setLoading(false); }
+  use(data);
+EOF
+# handled: the error travels, is thrown, or is an argument
+Q 20 <<'EOF'
+  return { data, error };
+EOF
+Q 21 <<'EOF'
+  const out = { error };
+  throw out;
+EOF
+Q 22 <<'EOF'
+  if (error) return { error };
+  use(data);
+EOF
+Q 23 <<'EOF'
+  if (error) toast(error.message);
+  use(data);
+EOF
+Q 24 <<'EOF'
+  if (error) { setLoading(false); log.error(error); }
+  use(data);
+EOF
+Q 25 <<'EOF'
+  if (error) { setLoading(false); throw new Error('x'); }
+  use(data);
+EOF
+Q 26 <<'EOF'
+  if (!error) { use(data) } else { throw error }
+EOF
+Q 27 <<'EOF'
+  if (error) { setLoading(false); return toast(error.message); }
+  use(data);
+EOF
+commit "$d"
+p=$(mkpol fix1 "$(dcfg)"); bash "$CHECKS/dberrors.sh" "$d" --policy-dir "$p" > "$T/fix1.out" 2>&1; rc=$?
+[ "$rc" -eq 1 ] && ok "fix1: exit 1" || { bad "fix1: want 1, got $rc"; tail -12 "$T/fix1.out"; }
+found "if (error) setLoading(false): not handled" "$T/fix1.out" "src/p01\\.ts:3: \\[no-handling\\]"
+found "if (error) { setLoading(false); return }: not handled" "$T/fix1.out" "src/p02\\.ts:3: \\[return-only\\]"
+found "if (error) { toast('x') } without notifiers: not handled" "$T/fix1.out" "src/p03\\.ts:3: \\[no-handling\\]"
+found "if (error) return toast('failed') is judged as toast(); return: not handled" "$T/fix1.out" "src/p04\\.ts:3: \\[return-only\\]"
+found "if (!error) {..} else { setLoading(false) }: the else branch is judged (M5)" "$T/fix1.out" "src/p05\\.ts:3: \\[no-handling\\]"
+found "Promise.all: the unhandled second element is flagged (M6)" "$T/fix1.out" "src/p06\\.ts:3: \\[promise-all:result-no-error\\] fn06: from\\('b'\\)"
+! grep -qE "fn06: from\\('a'\\)" "$T/fix1.out" && ok "Promise.all: the handled first element is not flagged" || bad "fix1: p06 element a was flagged"
+found "a result passed straight to a function is passed-unhandled (M13)" "$T/fix1.out" "src/p07\\.ts:3: \\[passed-unhandled\\]"
+found "Promise.allSettled: every element is flagged other" "$T/fix1.out" "src/p08\\.ts:3: \\[other\\]"
+found "console plus a call that ignores error: not handled" "$T/fix1.out" "src/p09\\.ts:3: \\[no-handling\\]"
+for n in 20 21 22 23 24 25 26 27; do ! grep -qE "src/p$n\\.ts" "$T/fix1.out" && ok "fix1 p$n is handled" || bad "fix1 p$n was flagged"; done
+found "fix1: 18 sites judged" "$T/fix1.out" "sites: 18 judged"
+found "fix1: 9 not handled" "$T/fix1.out" "handled: 9; not handled: 9;"
+
+echo "== C6 notifiers (a call name that tells the user, listed with a reason)"
+d=$(mkfx notif)
+Q 01 <<'EOF'
+  if (error) { toast('failed'); }
+  use(data);
+EOF
+Q 02 <<'EOF'
+  if (error) return toast('failed');
+  use(data);
+EOF
+commit "$d"
+NT='[{"name":"toast","reason":"shows a message to the user"}]'
+run "notifier not listed: toast('x') in the branch is not handled -> 1" 1 "src/p01\\.ts:3: \\[no-handling\\]" "$d"
+run "notifier listed: toast() and return toast() are handled -> 0" 0 "PASS" "$d" "$(dcfg '["tsconfig.json"]' '[]' '[]' "$NT")"
+run "the notifier and its reason are printed in the run" 0 "notifier: toast \\(shows a message to the user\\)" "$d" "$(dcfg '["tsconfig.json"]' '[]' '[]' "$NT")"
 
 echo "== C6 configured handlers"
 d=$(mkfx handlers); P 01 <<'EOF'
@@ -434,6 +541,9 @@ vc "paths as a file pattern -> 2 (directory globs, as C7)" 2 "directory globs" '
 vc "exclude without a reason -> 2" 2 "reason" '{"mode":"enforce","projects":["tsconfig.json"],"paths":["src/**"],"exclude":[{"glob":"x/**"}]}'
 vc "exclude with a reason -> 0" 0 "run.dberrors=true" '{"mode":"enforce","projects":["tsconfig.json"],"paths":["src/**"],"exclude":[{"glob":"x/**","reason":"tests"}]}'
 vc "handlers must be non-empty strings -> 2" 2 "handlers" '{"mode":"enforce","projects":["tsconfig.json"],"paths":["src/**"],"handlers":[1]}'
+vc "notifiers with a reason -> 0" 0 "run.dberrors=true" '{"mode":"enforce","projects":["tsconfig.json"],"paths":["src/**"],"notifiers":[{"name":"toast","reason":"shows a message"}]}'
+vc "a notifier without a reason -> 2" 2 "reason" '{"mode":"enforce","projects":["tsconfig.json"],"paths":["src/**"],"notifiers":[{"name":"toast"}]}'
+vc "a notifier that is a plain string -> 2" 2 "notifiers" '{"mode":"enforce","projects":["tsconfig.json"],"paths":["src/**"],"notifiers":["toast"]}'
 vc "unknown key -> 2" 2 "unknown key" '{"mode":"enforce","projects":["tsconfig.json"],"paths":["src/**"],"mode2":1}'
 vc "mode off without a reason -> 2" 2 "reason" '{"mode":"off"}'
 vc "mode off with a reason -> 0, run.dberrors=false" 0 "run.dberrors=false" '{"mode":"off","reason":"later"}'

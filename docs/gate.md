@@ -116,6 +116,8 @@ push run.
   (directory globs, as C7) and `projects` (the tsconfig files its programs are built from; a solution file with
   `references` is followed with the same resolution C5 uses). `exclude` entries need a reason and are printed in
   the run. `handlers` (optional) lists function names that may receive a result and are trusted to handle it.
+  `notifiers` (optional, default none) lists call names that tell the user (`[{"name": "toast", "reason": "..."}]`,
+  each with a reason, printed in the run): a call to one inside an `if (error)` branch counts as handling it.
 - `summary_paths` (optional) only **adds** globs to the list the top of the summary watches.
 - `checks.secrets.allow` entries have exactly `reason`, `rules` (rule ids) and `commits` (full 40-character ids).
   They hide those rules in those commits only.
@@ -133,7 +135,7 @@ push run.
   visible JSX text on the tag's line reads as a comment (as in C2), so a marker written there allows the tag; the
   run summary lists every added `controls-ok:` line for the reviewer.
 - C6: `platform-old-cases/dberrors.txt` (`file<TAB>count<TAB>reason<TAB>key`; key = `<function>: <chain with the table
-  literal>: <form>`, e.g. `handleVote: from('meal_plan').delete: bare-await`; the failure message prints the full key
+  literal>: <form>`, e.g. `saveItem: from('items').delete: bare-await`; the failure message prints the full key
   to copy), or a `db-error-ok: <reason>` marker in a comment-only line directly above the **first line of the
   statement**, or trailing on that line. One marker allows every unhandled site of that statement. The run lists
   every marker it finds and the run summary lists every added one.
@@ -193,8 +195,12 @@ These are not closed; the gate says so on every run or here.
   written as a literal is exempt. A `controls-ok:` marker can be added by a branch for itself, as in C2: the summary
   row lists every added one.
 - **C6.** It proves that `error` is read where a database result is judged, not that the user is told. A handler
-  named in `handlers`, or a `logger.*(error)` call, counts as handled even if it only logs: a logger that only logs is
-  a false green (printed on every run). A thrown
+  named in `handlers` counts as handled. The branch of `if (error)` is handled only if it does at least one of: throws;
+  returns a value that contains `error` (`return { error }` included); calls something with `error`, or an expression
+  reading it such as `error.message`, as an argument; calls a name listed in `notifiers`. `return <call>` counts as
+  `<call>; return`. So a `logger.*(error)` that only logs, or any call that receives `error` and ignores it, is a
+  false green (printed on every run), and `toast('failed')` or `setLoading(false)` without `error`, not in `notifiers`,
+  is not handled. A thrown
   error is only visible if the app has a global handler (an error boundary and an `unhandledrejection` handler).
   *Sites* are judged by type: a call whose signature is declared in `node_modules/@supabase/*` and whose awaited type
   has an `error` field (postgrest, `.rpc()`, auth including `getSession`, storage, functions), at the top of its
@@ -204,12 +210,14 @@ These are not closed; the gate says so on every run or here.
   is read in an expression that is not only a `console.*` argument; or `throwOnError()` is in the chain; or the
   result is returned; or it is passed to a configured handler; per element for `Promise.all`; stored results, aliases
   and `res.error` are followed. **Not handled:** no `error` read, an empty `if (error) {}`, a branch that only logs, a
-  branch that only returns (`if (error) return null`), a bare `await` (also inside `try/catch`: the database client
+  branch that only returns (`if (error) return null`), a branch that does none of the four things above (forms
+  `no-handling` and `return-only`), a bare `await` (also inside `try/catch`: the database client
   does not throw), a `.then` without `error`. Exit 2 (never "0 drops") when no `@supabase` types are found, when a file
   in `paths` is in no program of `projects`, or when 0 sites are found. Not detected: an error read only to skip a
   step (`if (!err) {...}` with no else), what a caller does with a returned result, a handler that is not in `handlers`,
-  untyped clients beyond the by-name fallback, `Promise.allSettled`, a builder stored and never awaited, JavaScript
-  files, Deno edge functions with URL imports, anything outside `paths`. The TypeScript is the one the repo's lockfile
+  untyped clients beyond the by-name fallback, a builder stored and never awaited, JavaScript
+  files, Deno edge functions with URL imports, anything outside `paths`. `Promise.allSettled`: every element
+  is flagged `other`, so only a `db-error-ok:` marker allows it. The TypeScript is the one the repo's lockfile
   installs (frozen, `--ignore-scripts`, same trust as C5); it is the only repo code C6 runs, and it runs before
   anything else from the repo (C6 runs no command from the repo).
 - **C5.** The commands run as the same user as the check, so a command can make **later** C5 commands pass (a

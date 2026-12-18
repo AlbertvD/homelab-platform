@@ -14,16 +14,18 @@
 // A site is HANDLED when `error` is read in an expression that is not only a console.* argument or an `if` whose
 // branch does only that; or throwOnError() is in the chain; or the result or builder is returned; or it is passed
 // to a configured handler. Per element for Promise.all. Stored results, destructured aliases and res.error are
-// followed. A branch that is empty, console-only, or only returns (no throw, no call, no return of the error) is not
-// handled. Forms (the last part of an old-case key): bare-await, unawaited, destructure-no-error, error-unread,
-// console-only, empty-branch, return-only, then-no-error, result-no-error, data-only, passed-unhandled, other.
+// followed. The branch of `if (error)` handles it only if it throws, returns a value that contains the error, calls
+// something with the error (or an expression reading it) as an argument, or calls a name in --notifiers (config
+// checks.dberrors.notifiers); anything else (empty, console-only, only a return, setLoading(false), toast('x') when
+// toast is not a notifier) is not handled. Forms (the last part of an old-case key): bare-await, unawaited,
+// destructure-no-error, error-unread, console-only, empty-branch, return-only, no-handling, then-no-error, result-no-error, data-only, passed-unhandled, other.
 const path = require('path'), fs = require('fs'), { createRequire } = require('module')
 
 const argv = process.argv.slice(2)
 const repo = path.resolve(argv[0]), outFile = argv[1]
-let handlers = []
+let handlers = [], notifiers = []
 const cfgs = []
-for (const a of argv.slice(2)) { if (a.startsWith('--handlers=')) handlers = JSON.parse(a.slice(11)); else cfgs.push(a) }
+for (const a of argv.slice(2)) { if (a.startsWith('--handlers=')) handlers = JSON.parse(a.slice(11)); else if (a.startsWith('--notifiers=')) notifiers = JSON.parse(a.slice(12)); else cfgs.push(a) }
 function fatal(msg) { fs.writeFileSync(outFile, JSON.stringify({ fatal: msg })); process.exit(0) }
 let ts
 try { ts = createRequire(path.join(repo, 'x.js'))('typescript') } catch (e) { fatal('typescript could not be loaded from ' + repo + '/node_modules: ' + e.message) }
@@ -67,9 +69,11 @@ for (const cfgRel of cfgs) {
 
 function analyse(sf, rel, chk) {
   const lineOf = n => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+  // the variable an identifier reads; at a shorthand property ({ error }) the checker gives the property, not the variable
+  const symOf = id => (id.parent && ts.isShorthandPropertyAssignment(id.parent) && id.parent.name === id) ? chk.getShorthandAssignmentValueSymbol(id.parent) : chk.getSymbolAtLocation(id)
   const uses = new Map()
-  ;(function idx(n) { if (ts.isIdentifier(n)) { const s = chk.getSymbolAtLocation(n); if (s) (uses.get(s) || uses.set(s, []).get(s)).push(n) } ts.forEachChild(n, idx) })(sf)
-  const refsOf = id => { const s = chk.getSymbolAtLocation(id); return (uses.get(s) || []).filter(x => x !== id) }
+  ;(function idx(n) { if (ts.isIdentifier(n)) { const s = symOf(n); if (s) (uses.get(s) || uses.set(s, []).get(s)).push(n) } ts.forEachChild(n, idx) })(sf)
+  const refsOf = id => { const s = symOf(id); return (uses.get(s) || []).filter(x => x !== id) }
 
   const strip = n => {
     let aw = false
@@ -94,11 +98,17 @@ function analyse(sf, rel, chk) {
 
   const isConsoleCall = c => ts.isCallExpression(c) && ts.isPropertyAccessExpression(c.expression) && ts.isIdentifier(c.expression.expression) && c.expression.expression.text === 'console'
   const insideConsole = n => { for (let p = n; p; p = p.parent) { if (isConsoleCall(p)) return true; if (ts.isFunctionLike(p) || ts.isSourceFile(p)) return false } return false }
-  const mentions = (node, sym) => { let f = false; ;(function w(x) { if (f) return; if (ts.isIdentifier(x) && chk.getSymbolAtLocation(x) === sym) { f = true; return } ts.forEachChild(x, w) })(node); return f }
+  const calleeName = c => { const t = c.expression.getText(sf); return ts.isPropertyAccessExpression(c.expression) ? c.expression.name.text : t }
 
   // ---- what a branch does with an error ----
-  // -> 'handled' | 'console-only' | 'empty-branch' | 'return-only'
-  function branchKind(stmt, errSym) {
+  // The branch of `if (error)` handles it only if it does at least one of: throws; returns a value that contains the
+  // error; calls something (not console.*) with the error, or an expression reading it, as an argument; calls a name
+  // listed in checks.dberrors.notifiers. `return <call>` counts as `<call>; return`. The second and third are not
+  // tested here: such a read of `error` is a reference of its own (outside any condition, outside console.*), and
+  // useKind() judges every reference, so errAnalysis()/identForm() already call the site handled (a clause for them
+  // here could not change any result). What only this function can see in a branch is a throw and a notifier.
+  // -> 'handled' | 'console-only' | 'empty-branch' | 'return-only' (it returns or leaves, and does none of that) | 'no-handling'
+  function branchKind(stmt) {
     const stmts = ts.isBlock(stmt) ? [...stmt.statements] : [stmt]
     let hadConsole = false, rest = []
     for (const s of stmts) {
@@ -107,26 +117,37 @@ function analyse(sf, rel, chk) {
       rest.push(s)
     }
     if (!rest.length) return hadConsole ? 'console-only' : 'empty-branch'
-    const onlyExits = rest.every(s => ts.isReturnStatement(s) || ts.isBreakStatement(s) || ts.isContinueStatement(s))
-    if (!onlyExits) return 'handled'
-    if (errSym && rest.some(s => ts.isReturnStatement(s) && s.expression && mentions(s.expression, errSym))) return 'handled'   // the error travels with the return
-    return hadConsole ? 'console-only' : 'return-only'
+    let handled = false, exits = false
+    ;(function w(x) {
+      if (handled) return
+      if (ts.isFunctionLike(x)) return   // a callback body does not throw or return for this branch
+      if (ts.isThrowStatement(x)) { handled = true; return }
+      if (ts.isReturnStatement(x) || ts.isBreakStatement(x) || ts.isContinueStatement(x)) exits = true
+      if (ts.isCallExpression(x)) {
+        if (isConsoleCall(x)) return
+        if (notifiers.includes(calleeName(x))) { handled = true; return }
+      }
+      ts.forEachChild(x, w)
+    })(stmt)
+    if (handled) return 'handled'
+    if (exits) return hadConsole && rest.every(s => ts.isReturnStatement(s) || ts.isBreakStatement(s) || ts.isContinueStatement(s)) ? 'console-only' : 'return-only'
+    return 'no-handling'
   }
   // one reference to `error` (an identifier or the property access res.error) -> 'handled' | a non-handled kind
-  function useKind(ref, errSym) {
+  function useKind(ref) {
     if (insideConsole(ref)) return 'console-only'
     for (let p = ref.parent, child = ref; p; child = p, p = p.parent) {
       if (ts.isFunctionLike(p) || ts.isSourceFile(p)) break
       if (ts.isIfStatement(p) && p.expression.pos <= ref.pos && ref.end <= p.expression.end) {
         let neg = false
         for (let q = ref.parent; q && q !== p; q = q.parent) if (ts.isPrefixUnaryExpression(q) && q.operator === ts.SyntaxKind.ExclamationToken) neg = !neg
-        if (!neg) return branchKind(p.thenStatement, errSym)
-        return p.elseStatement ? branchKind(p.elseStatement, errSym) : 'handled'   // `if (!err) {...}` with no else: read only to skip a step (a stated limit)
+        if (!neg) return branchKind(p.thenStatement)
+        return p.elseStatement ? branchKind(p.elseStatement) : 'handled'   // `if (!err) {...}` with no else: read only to skip a step (a stated limit)
       }
     }
     return 'handled'
   }
-  const PRIO = ['return-only', 'console-only', 'empty-branch', 'error-unread', 'passed-unhandled', 'result-no-error', 'destructure-no-error', 'data-only']
+  const PRIO = ['return-only', 'no-handling', 'console-only', 'empty-branch', 'error-unread', 'passed-unhandled', 'result-no-error', 'destructure-no-error', 'data-only']
   const worst = forms => { for (const f of PRIO) if (forms.includes(f)) return f; return forms[0] || 'other' }
   const H = (f) => ({ h: true, f })
   const U = (f) => ({ h: false, f })
@@ -134,10 +155,9 @@ function analyse(sf, rel, chk) {
 
   // the symbol of `error` bound in a pattern element
   function errAnalysis(nameNode) {
-    const sym = chk.getSymbolAtLocation(nameNode)
     const refs = refsOf(nameNode)
     if (!refs.length) return U('error-unread')
-    return merge(refs.map(r => { const k = useKind(r, sym); return k === 'handled' ? H('error-read') : U(k) }))
+    return merge(refs.map(r => { const k = useKind(r); return k === 'handled' ? H('error-read') : U(k) }))
   }
   function bindingForm(pat) {
     let errEl = null, rest = false
@@ -159,7 +179,7 @@ function analyse(sf, rel, chk) {
     for (const r of refs) {
       const p = r.parent
       if (ts.isPropertyAccessExpression(p) && p.expression === r) {
-        if (p.name.text === 'error') { const k = useKind(p, null); got.push(k === 'handled' ? H('res.error-read') : U(k)) }
+        if (p.name.text === 'error') { const k = useKind(p); got.push(k === 'handled' ? H('res.error-read') : U(k)) }
         else got.push(U('result-no-error'))
       } else if (ts.isVariableDeclaration(p) && p.initializer === r && ts.isObjectBindingPattern(p.name)) {
         const f = bindingForm(p.name); got.push(f.h ? f : U(f.f === 'destructure-no-error' ? 'result-no-error' : f.f))
