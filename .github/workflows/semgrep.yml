@@ -121,6 +121,7 @@ jobs:
         run: |
           bash .platform/checks/install-semgrep.sh "$RUNNER_TEMP/semgrep-venv" > "$RUNNER_TEMP/install-semgrep.out"
           cat "$RUNNER_TEMP/install-semgrep.out"
+          # the last line is <venv>/exposed: only semgrep and pysemgrep, so python3 stays the runner's
           tail -1 "$RUNNER_TEMP/install-semgrep.out" >> "$GITHUB_PATH"
 
       - name: Trust workspace paths

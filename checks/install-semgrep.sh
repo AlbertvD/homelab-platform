@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # install-semgrep.sh <venv-dir>
 # Installs the semgrep of checks/tools.tsv (the pypi-linux-x64 row) into a new venv, with every package checked by
-# hash from the lock file in column 6 of that row. Prints the venv's bin dir on the last line.
+# hash from the lock file in column 6 of that row. Makes <venv>/exposed/ holding only symlinks to semgrep and pysemgrep
+# and prints that directory on the last line: put that on PATH, never <venv>/bin (it holds python3, which would shadow
+# the system python3 that the self-tests use).
 # Linux x86_64 with glibc >= the wheel's manylinux tag only, on purpose (the row is linux-x64 only).
 # Needs python3 (3.13: the version the lock is proven on; the workflows pin it with actions/setup-python).
 # Exit 0 ok, 2 could not. CHECKS_TOOLS_FILE overrides the list (tests). INSTALL_SEMGREP_DRY_RUN=1 does every check and
@@ -34,7 +36,7 @@ if command -v uv >/dev/null 2>&1; then
 else
   venvcmd="python3 -m venv $venv"; installcmd="$venv/bin/pip install --quiet ${flags[*]}"   # the dev box has no ensurepip, so it uses uv
 fi
-if [ -n "${INSTALL_SEMGREP_DRY_RUN:-}" ]; then echo "dry run: $venvcmd && $installcmd"; echo "$venv/bin"; exit 0; fi
+if [ -n "${INSTALL_SEMGREP_DRY_RUN:-}" ]; then echo "dry run: $venvcmd && $installcmd"; echo "$venv/exposed"; exit 0; fi
 pyv=$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null) || stop "python3 not found"
 [ "$pyv" = "3.13" ] || echo "warning: python3 is $pyv; the lock is proven on 3.13" >&2
 rm -rf "$venv"
@@ -47,5 +49,10 @@ else
 fi
 got=$("$venv/bin/semgrep" --version 2>/dev/null | tail -1)
 [ "$got" = "$ver" ] || stop "installed semgrep reports '$got', the row says $ver"
+mkdir -p "$venv/exposed" || stop "cannot create $venv/exposed"
+for t in semgrep pysemgrep; do
+  [ -x "$venv/bin/$t" ] || stop "the venv has no $t"
+  ln -s "$venv/bin/$t" "$venv/exposed/$t" || stop "cannot link $t into $venv/exposed"
+done
 echo "semgrep $got installed from $lockrel, every package hash-checked"
-echo "$venv/bin"
+echo "$venv/exposed"

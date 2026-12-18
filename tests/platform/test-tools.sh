@@ -56,7 +56,7 @@ IFS=$'\t' read -r _ SV _ SURL SSHA SLOCK <<<"$(srow)"
 LOCK="$ROOT/$LOCK_REL"
 grep -qE "^semgrep==$SV( |\\\\|$)" "$LOCK" && ok "the lock pins semgrep==$SV (the row's version)" || bad "lock does not pin semgrep==$SV"
 awk -v want="$SSHA" '/^semgrep==/{f=1;next} f&&/^[^ ]/{f=0} f&&index($0,"--hash=sha256:" want){hit=1} END{exit !hit}' "$LOCK" && ok "the lock lists the row's wheel sha256 among semgrep's hashes" || bad "wheel sha256 is not in the lock"
-[ "$(grep -c '^[A-Za-z0-9._-]*==' "$LOCK")" -gt 10 ] && [ "$(grep -c '^[A-Za-z0-9._-]*==' "$LOCK")" -eq "$(awk '/^[A-Za-z0-9._-]+==/{p=1} /--hash=sha256:/&&p{n++; p=0} END{print n+0}' "$LOCK")" ] && ok "the lock pins its dependencies" || bad "the lock has no pinned dependencies"
+[ "$(grep -c '^[A-Za-z0-9._-]*==' "$LOCK")" -gt 10 ] && [ "$(grep -c '^[A-Za-z0-9._-]*==' "$LOCK")" -eq "$(awk '/^[A-Za-z0-9._-]+==/{p=1} /--hash=sha256:/&&p{n++; p=0} END{print n+0}' "$LOCK")" ] && ok "the lock pins its dependencies (more than 10; as many packages as hash blocks)" || bad "the number of pinned packages differs from the number of hash blocks (or the lock has 10 or fewer packages)"
 awk '/^[A-Za-z0-9._-]+==/{if(p&&!h)bad=1; p=1; h=0} /--hash=sha256:/{h=1} END{if(p&&!h)bad=1; exit bad}' "$LOCK" && ok "every pinned package has at least one hash" || bad "a package in the lock has no hash"
 grep -qE -- '--only-binary :all:|--only-binary=:all:' "$LOCK" && ok "the lock header records --only-binary :all:" || bad "lock header lacks --only-binary :all:"
 grep -qE 'x86_64-manylinux_2_34' "$LOCK" && ok "the lock header records the platform" || bad "lock header lacks the platform"
@@ -138,12 +138,14 @@ scan_second_source() {  # scan_second_source <root>: prints every hard-coded sem
   local r="$1" d files=()
   for d in "${SCOPE[@]}"; do [ -e "$r/$d" ] && files+=("$d"); done
   ( cd "$r" && grep -rnE --exclude=tools.tsv --exclude=semgrep-requirements.txt --exclude=test-tools.sh \
-      -i -e 'semgrep[a-z_]*["'"'"']?[[:space:]]*[=@:~<>!]*[[:space:]]*["'"'"']?v?[0-9]+\.[0-9]+' -e "$SV" "${files[@]}" 2>/dev/null )
+      -i -e 'semgrep[a-z_-]*["'"'"']?[[:space:]]*[=@:~<>!]*[[:space:]]*["'"'"']?v?[0-9]+\.[0-9]+' -e "$SV" "${files[@]}" 2>/dev/null )
 }
 hits=$(scan_second_source "$ROOT"); [ -z "$hits" ] && ok "no workflow or script hard-codes a semgrep version (scope: ${SCOPE[*]})" || { bad "hard-coded semgrep version"; echo "$hits" | sed 's/^/       /'; }
 mkdir -p "$T/ss/.github/workflows" "$T/ss/tests"; echo "run: pip install semgrep==1.2.3" > "$T/ss/.github/workflows/x.yml"
 [ -n "$(scan_second_source "$T/ss")" ] && ok "the scan catches 'semgrep==1.2.3'" || bad "scan misses semgrep=="
 echo "# 1.188.0 needs 3.10" > "$T/ss/.github/workflows/x.yml"; [ -n "$(scan_second_source "$T/ss")" ] && ok "the scan catches the bare current version string" || bad "scan misses the bare version"
+# Accepted limits: a version split across a variable (V=1.189.0; semgrep==$V), and files outside SCOPE (a new root
+# requirements-ci.txt, say). Add the file to SCOPE when one appears.
 # the forms the first pattern missed (review T25-final point 3); each in a workflow, and once in the root Makefile
 while IFS='|' read -r label line; do
   echo "$line" > "$T/ss/.github/workflows/x.yml"; rm -f "$T/ss/Makefile"
@@ -154,6 +156,7 @@ a compatible release, semgrep~=1.189|run: pip install semgrep~=1.189
 an image tag, semgrep/semgrep:1.189.0|image: semgrep/semgrep:1.189.0
 an env var, SEMGREP_VERSION=1.189.0|SEMGREP_VERSION=1.189.0
 an env var in upper and lower case, Semgrep_Version: 1.189.0|Semgrep_Version: 1.189.0
+a hyphenated key, semgrep-version: "1.189.0"|semgrep-version: "1.189.0"
 a uv tool pin, semgrep@1.189.0|run: uv tool install semgrep@1.189.0
 pipx with quotes, 'semgrep==1.188.0'|run: pipx install 'semgrep==1.188.0'
 MUT
@@ -194,6 +197,22 @@ if [ -f "$INST" ]; then
   stubuname mac Darwin arm64 2.39; out=$(run_inst mac); rc=$?; [ $rc -eq 2 ] && ok "install-semgrep: macOS -> 2" || bad "darwin (rc=$rc)"
   stubuname old Linux x86_64 2.31; out=$(run_inst old); rc=$?; { [ $rc -eq 2 ] && echo "$out" | grep -q "2.34" && echo "$out" | grep -q "2.31"; } && ok "install-semgrep: glibc 2.31 < the wheel's manylinux_2_34 -> 2, names both" || { bad "old glibc (rc=$rc)"; echo "$out" | tail -3; }
   stubuname good Linux x86_64 2.39; out=$(run_inst good); rc=$?; [ $rc -eq 0 ] && echo "$out" | grep -q -- "--require-hashes" && echo "$out" | grep -q -- "--no-deps" && echo "$out" | grep -q -- "--only-binary :all:" && ok "install-semgrep: x86_64 glibc 2.39 -> installs with --require-hashes --no-deps --only-binary :all: (dry run)" || { bad "good platform (rc=$rc)"; echo "$out" | tail -5; }
+  echo "$out" | tail -1 | grep -q '/exposed$' && ok "install-semgrep: the last line is <venv>/exposed (not <venv>/bin)" || bad "install-semgrep last line: $(echo "$out" | tail -1)"
+  # a full run with stubbed uv: the printed directory holds only symlinks to semgrep and pysemgrep, no python*
+  mkdir -p "$T/bin-full"; cp "$T/bin-good/"* "$T/bin-full/"
+  cat > "$T/bin-full/uv" <<'UV'
+#!/bin/sh
+if [ "$1" = venv ]; then for a; do v="$a"; done; mkdir -p "$v/bin"
+  for f in python python3 python3.13 pip; do printf '#!/bin/sh\nexit 0\n' > "$v/bin/$f"; done
+  for f in semgrep pysemgrep; do printf '#!/bin/sh\necho %s\n' "$UT_SGVER" > "$v/bin/$f"; done; chmod +x "$v/bin/"*; fi
+exit 0
+UV
+  chmod +x "$T/bin-full/uv"
+  out=$(UT_SGVER=$SV PATH="$T/bin-full:$PATH" bash "$INST" "$T/venv-full" 2>&1); rc=$?; exp=$(echo "$out" | tail -1)
+  { [ $rc -eq 0 ] && [ -d "$exp" ]; } && ok "install-semgrep (stubbed uv): runs, prints a directory" || { bad "stubbed full run (rc=$rc)"; echo "$out" | tail -3; }
+  [ "$(ls "$exp" 2>/dev/null | sort | paste -sd' ' -)" = "pysemgrep semgrep" ] && ok "the printed directory holds exactly semgrep and pysemgrep" || bad "printed directory holds: $(ls "$exp" 2>/dev/null | paste -sd' ' -)"
+  ls "$exp" 2>/dev/null | grep -q '^python' && bad "the printed directory has a python*" || ok "the printed directory has no python* (GITHUB_PATH must not shadow the system python3)"
+  { [ -L "$exp/semgrep" ] && [ -L "$exp/pysemgrep" ] && [ "$("$exp/semgrep")" = "$SV" ]; } && ok "both are symlinks into the venv and work" || bad "exposed entries are not working symlinks"
   # the lock must pin the row's version and contain the row's wheel sha
   mkdir -p "$T/lk/checks"; cp "$TSV" "$T/lk/checks/tools.tsv"; printf 'semgrep==0.0.1 \\\n    --hash=sha256:%s\n' "$SSHA" > "$T/lk/checks/semgrep-requirements.txt"
   out=$(PATH="$T/bin-good:$PATH" CHECKS_TOOLS_FILE="$T/lk/checks/tools.tsv" INSTALL_SEMGREP_DRY_RUN=1 bash "$INST" "$T/venv-lk" 2>&1); rc=$?; [ $rc -eq 2 ] && ok "install-semgrep: a lock pinning another version -> 2" || bad "lock version not checked (rc=$rc)"
@@ -205,6 +224,7 @@ echo "== workflows install semgrep from the row, hash-checked"
 for wf in semgrep.yml platform-ci.yml; do
   f="$ROOT/.github/workflows/$wf"
   grep -q 'install-semgrep.sh' "$f" && ok "$wf installs through checks/install-semgrep.sh" || bad "$wf does not use install-semgrep.sh"
+  grep -q 'tail -1 .*>> "\$GITHUB_PATH"' "$f" && ! grep -qE 'semgrep-venv/bin|venv/bin' "$f" && ok "$wf puts only the script's last line (the exposed dir) on GITHUB_PATH" || bad "$wf puts something else on GITHUB_PATH"
   grep -qE 'pipx install|pip install .*semgrep' "$f" && bad "$wf still installs semgrep by name" || ok "$wf has no install by name"
   grep -q 'actions/setup-python' "$f" && grep -q "python-version: '3.13'" "$f" && ok "$wf pins Python 3.13 (the version the lock is proven on)" || bad "$wf does not pin Python 3.13"
 done

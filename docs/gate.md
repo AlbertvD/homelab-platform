@@ -272,7 +272,7 @@ Three kinds of row:
   `pip install --require-hashes --no-deps --only-binary :all: -r <lock>` (or `uv pip install` with the same flags), on
   Python 3.13, Linux x86_64 with glibc at least the wheel's tag. `checks/install-semgrep.sh <venv>` does exactly that and
   stops with a clear message on another architecture or an older glibc. The workflows (`semgrep.yml`, `platform-ci.yml`)
-  call it after pinning Python 3.13; `semgrep.yml` reads the `.platform` checkout, not the caller's repo.
+  call it after pinning Python 3.13 and put only its last line (`<venv>/exposed`, symlinks to `semgrep` and `pysemgrep`) on `GITHUB_PATH`, never `<venv>/bin`, whose `python3` would shadow the system one; the dev-box installer links the same two. `semgrep.yml` reads the `.platform` checkout, not the caller's repo.
   Limit: this row is linux-x64 on purpose. Every package, not only semgrep, is hash-checked; a package without a wheel
   for the Python in use fails the install rather than being built.
 - **`system`** (git): check only, the OS installs it. A version starting with `>=` is a minimum, url, sha256 and path
