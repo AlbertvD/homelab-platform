@@ -20,6 +20,7 @@ skip_if_off secrets
 
 WORK="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"; TOOLDIR="$(mktemp -d "$WORK/checks-tools.XXXXXX")" || check_stop "no temp dir"
 trap 'rm -rf "$TOOLDIR"' EXIT
+require_git_min
 GL=$(bash "$CHECKS_DIR/fetch-tool.sh" gitleaks "${CHECKS_TOOLS_DIR:-$TOOLDIR}") || exit 2
 
 git_() { clean_env git -C "$REPO" "$@"; }
@@ -54,7 +55,8 @@ fi
 
 # Scan a fresh bare copy of HEAD's history, not the checkout: git applies .gitattributes (binary, -diff,
 # textconv) of a work tree to 'git log -p', which would hide content from gitleaks (review F1). A bare
-# repo ignores committed attributes. HOME is a temp dir so no user-level attributes apply either.
+# repo ignores committed attributes on most gits, but 2.43 to 2.45.2 read them from HEAD, so every git on the mirror also gets
+# an empty attribute source (GIT_ATTR_SOURCE, below). HOME is a temp dir so no user-level attributes apply either.
 # -m shows the diff of merge commits (F2). gitleaks runs in a fresh dir (see GLWD), so the only ignore file it can read
 # is the policy's .gitleaksignore whose reasons were checked above (F7, 6-1).
 # Exit code 7 is used for leaks so that any other non-zero (crash, bad path) is 'could not check'.
@@ -75,6 +77,9 @@ echo "scope: $NALLOW allow entries from the policy config; extra platform rules:
 OUT=$(mktemp "$WORK/gl.XXXXXX"); trap 'rm -rf "$TOOLDIR" "$OUT" "$OUT.log"' EXIT
 HEADSHA=$(git_ rev-parse HEAD) || check_stop "cannot resolve HEAD"
 MIRROR="$TOOLDIR/mirror.git"; mkdir -p "$TOOLDIR/home"
+# An attribute source that cannot carry attributes: gits 2.43 to 2.45.2 read .gitattributes from HEAD in a bare repo, so
+# '* -diff' would hide diffs. GIT_ATTR_SOURCE (git 2.41) is inherited by the git that gitleaks starts itself.
+EMPTY_TREE=$(clean_env git hash-object -t tree /dev/null) || check_stop "cannot make the empty tree id"
 clean_env git init -q --bare "$MIRROR" || check_stop "cannot create scan copy"
 clean_env git -C "$MIRROR" fetch -q --no-tags "$REPO" "+${HEADSHA}:refs/scan/head" || check_stop "cannot copy history for scanning"
 clean_env git -C "$MIRROR" update-ref --no-deref HEAD "$HEADSHA" || check_stop "cannot set scan HEAD"
@@ -82,7 +87,7 @@ clean_env git -C "$MIRROR" update-ref --no-deref HEAD "$HEADSHA" || check_stop "
 # named '<listed commit>:f.txt' would spell a reviewed full fingerprint (review R6). While old cases are listed,
 # no path in the scanned history may contain ':'.
 if [ "$LISTED" -gt 0 ]; then
-  COLON=$(clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 git -C "$MIRROR" log -m --name-only -z --format= --no-renames HEAD | tr '\0' '\n' | grep -m3 ':' || true)
+  COLON=$(clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_SOURCE="$EMPTY_TREE" git -C "$MIRROR" log -m --name-only -z --format= --no-renames HEAD | tr '\0' '\n' | grep -m3 ':' || true)
   if [ -n "$COLON" ]; then
     check_fail "a path in the history contains ':' while old cases are listed: $(printf '%s' "$COLON" | head -3 | tr '\n' ' ')"
     check_fix "rename the file (no ':' in the path); a ':' in a path can spell a reviewed fingerprint and hide a new secret"; exit 2
@@ -90,14 +95,14 @@ if [ "$LISTED" -gt 0 ]; then
 fi
 echo "limits: content git treats as binary (a NUL byte, UTF-16 text) is not scanned by gitleaks, and a commit that also changes a text file still counts as scanned"
 START=$(date +%s); rc=0
-( cd "$GLWD" && clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 "$GL" git "$MIRROR" \
+( cd "$GLWD" && clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_SOURCE="$EMPTY_TREE" "$GL" git "$MIRROR" \
     --config "$GLCFG" --ignore-gitleaks-allow \
     --log-opts "-m HEAD" --exit-code 7 --no-banner --redact --report-format json --report-path "$OUT" >"$OUT.log" 2>&1 ) || rc=$?
 SECS=$(( $(date +%s) - START ))
 SCANNED=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT.log" | sed -n 's/.* \([0-9][0-9]*\) commits scanned.*/\1/p' | tail -1)
 # gitleaks counts a commit when its diff touches at least one file that still exists after it (a commit
 # that only deletes whole files is not counted); count the same way from the attribute-free copy.
-EXPECTED=$(clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 git -C "$MIRROR" log -m -p --no-color --no-ext-diff --no-textconv --format='@@@%H' HEAD 2>/dev/null |
+EXPECTED=$(clean_env env HOME="$TOOLDIR/home" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_SOURCE="$EMPTY_TREE" git -C "$MIRROR" log -m -p --no-color --no-ext-diff --no-textconv --format='@@@%H' HEAD 2>/dev/null |
   python3 -I -c 'import sys,re
 seen=set(); cur=None
 for raw in sys.stdin.buffer:

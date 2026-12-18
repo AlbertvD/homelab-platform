@@ -251,8 +251,44 @@ another commit; `--list` prints what would run; `--list --block` prints the "alr
 review file). It is **local only**: with `GITHUB_ACTIONS=true` it exits 2, because in CI the policy must come from the
 event. It checks committed work only and prints what it left out.
 
+## tools.tsv: the one list of tool versions
+
+`checks/tools.tsv` is the single list of tool versions for the gate **and** the dev box. The dev box's installer
+(homelab-configs `scripts/dev-vm/install-tools.sh`) reads it at one homelab-platform commit and installs the linux-x64
+rows. Six tab-separated columns: `name version platform url sha256 path`. The header comment in the file is the
+contract; `tests/platform/test-tools.sh` enforces it (6 fields, name `[a-z0-9-]+`, version `X.Y.Z` or `>=X.Y[.Z]`,
+platform one of `linux-x64`, `darwin-arm64`, `pypi-linux-x64`, `system`, an `https://` url and 64-hex sha256, no
+duplicate name and platform).
+
+Three kinds of row:
+
+- **Download rows** (`linux-x64`, `darwin-arm64`): an archive, its sha256, the binary's path inside it.
+  `checks/fetch-tool.sh` reads them. gitleaks, node, bun.
+- **`pypi-linux-x64`** (semgrep): one `manylinux_*_x86_64` wheel on `files.pythonhosted.org` and its sha256. Column 6 is the
+  repo path of the lock file, `checks/semgrep-requirements.txt`. The lock is made with
+  `uv pip compile --generate-hashes --only-binary :all: --python-platform x86_64-manylinux_2_34 --python-version 3.13`,
+  pins `semgrep==<row version>` and lists the row's wheel sha256 among semgrep's hashes (a test and
+  `checks/install-semgrep.sh` both refuse otherwise). Install with
+  `pip install --require-hashes --no-deps --only-binary :all: -r <lock>` (or `uv pip install` with the same flags), on
+  Python 3.13, Linux x86_64 with glibc at least the wheel's tag. `checks/install-semgrep.sh <venv>` does exactly that and
+  stops with a clear message on another architecture or an older glibc. The workflows (`semgrep.yml`, `platform-ci.yml`)
+  call it after pinning Python 3.13 and put only its last line (`<venv>/exposed`, symlinks to `semgrep` and `pysemgrep`) on `GITHUB_PATH`, never `<venv>/bin`, whose `python3` would shadow the system one; the dev-box installer links the same two. `semgrep.yml` reads the `.platform` checkout, not the caller's repo.
+  Limit: this row is linux-x64 on purpose. Every package, not only semgrep, is hash-checked; a package without a wheel
+  for the Python in use fails the install rather than being built.
+- **`system`** (git): check only, the OS installs it. A version starting with `>=` is a minimum, url, sha256 and path
+  are `-`. The git row is the lowest git that C1 is tested on: C1 gives every `git` call on its scan copy an empty
+  attribute source (`GIT_ATTR_SOURCE`, git 2.41) so committed `.gitattributes` cannot hide a diff (gits 2.43 to 2.45.2 read
+  them from HEAD in a bare repo). Below the row, C1 says "could not check". The git checked is the `/usr/bin` git that C1
+  runs (`clean_env git --version`), not the caller's PATH git.
+
+A change to the format or to the lock rules lands in both repos: homelab-configs picks the new homelab-platform commit
+through its `platform-commit` file.
+
 ## Changing a pinned tool
 
-`checks/update-tools.sh <name> <version>` fetches the upstream checksum files, rewrites both platform rows in
+`checks/update-tools.sh <name> <version>` fetches the upstream checksum files, rewrites the rows of that tool in
 `checks/tools.tsv`, prints the old and new rows for review and runs the self-tests. It fails closed if a checksum is
-missing.
+missing. Rows of other tools (semgrep and git included) stay byte-identical. For semgrep it reads PyPI's JSON, takes the
+one `manylinux_*_x86_64` wheel (url on `files.pythonhosted.org`, `digests.sha256`) and regenerates the lock with `uv`;
+it needs `uv`, and refuses unless the new lock pins that version and lists the wheel's sha256. The git row is edited by
+hand.
