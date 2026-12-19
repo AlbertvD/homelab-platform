@@ -25,7 +25,7 @@ runout() { OUT="$T/out-$1.txt"; bash "$CHECKS/access.sh" "$2" --policy-dir "$3" 
 has() { grep -qE -- "$3" "$2" && ok "$1" || { bad "$1 (no line matching /$3/)"; grep -E 'FINDING|rule|COULD' "$2" | head -5 | sed 's/^/       /'; }; }
 hasnt() { grep -qE -- "$3" "$2" && { bad "$1 (a line matches /$3/)"; grep -E -- "$3" "$2" | head -3 | sed 's/^/       /'; } || ok "$1"; }
 
-GOOD='{"mode":"enforce"}'
+GOOD='{"mode":"enforce","schemas":["public"]}'
 
 echo "== a clean repo with every near-miss: green"
 d=$(mkrepo clean)
@@ -80,8 +80,10 @@ mig "$d" 20260101000000_plants.sql <<'EOF'
 create table public.t_norls (id int); revoke all on public.t_norls from anon;
 -- rule 2: RLS on, no policy
 create table public.t_nopol (id int); alter table public.t_nopol enable row level security; revoke all on public.t_nopol from anon;
--- rule 3: anon grants. Supabase's default privileges give anon ALL on every new table, view, sequence and function
+-- rule 3: anon grants. Live's default privileges give anon SELECT on every new table and view; sequences and columns need an explicit grant;
+-- a function keeps Postgres's own PUBLIC EXECUTE
 create table public.t_anon (id serial primary key); alter table public.t_anon enable row level security;
+grant usage on sequence public.t_anon_id_seq to anon;
 create policy p_ok on public.t_anon for select to authenticated using (auth.uid() is not null);
 create view public.v_anon with (security_invoker = true) as select * from public.t_anon;
 create function public.f_pub(a int) returns int language sql as $$ select a $$;
@@ -162,17 +164,75 @@ d=$(mkrepo stand); mig "$d" 20260101000000_f.sql <<'EOF'
 create extension vector;
 EOF
 acc "a migration that needs an extension the build lacks -> red with the real error" 1 'does not apply \(pass 1\).*vector' "$d" "$(pol n4 "$GOOD")"
-d=$(mkrepo meta); mig "$d" 20260101000000_f.sql <<'EOF'
+# psql never parses a migration: each file goes to the server as ONE `psql -c` string, so a backslash command is a syntax error
+rm -f "$T/pwned1" "$T/pwned2" "$T/pwned3"
+d=$(mkrepo meta1); mig "$d" 20260101000000_f.sql <<EOF
 create table public.a (id int);
-\! touch "$TMPDIR/pwned"
+\! touch "$T/pwned1"
 EOF
-acc "a psql backslash command is refused, not run" 1 'meta-command' "$d" "$(pol n5 "$GOOD")"
-[ ! -e "$T/pwned" ] && ok "the shell command in the migration did not run" || bad "the backslash command ran a shell command"
+acc "backslash command at the start of a line: nothing runs, pass 1 fails" 1 '20260101000000_f\.sql does not apply \(pass 1\).*syntax error' "$d" "$(pol n5 "$GOOD")"
+[ ! -e "$T/pwned1" ] && ok "start of line: the shell command did not run" || bad "start of line: the backslash command ran"
+d=$(mkrepo meta2); mig "$d" 20260101000000_f.sql <<EOF
+create table public.a (id int); select 1; \! touch "$T/pwned2"
+EOF
+acc "backslash command in the middle of a line: nothing runs" 1 'does not apply \(pass 1\).*syntax error' "$d" "$(pol n5b "$GOOD")"
+[ ! -e "$T/pwned2" ] && ok "mid-line: the shell command did not run" || bad "mid-line: the backslash command ran"
+d=$(mkrepo meta3); mig "$d" 20260101000000_f.sql <<EOF
+create table public.a (id int);
+select '\$\$';
+\! touch "$T/pwned3"
+EOF
+acc "backslash command after a '\$\$' string literal: nothing runs" 1 'does not apply \(pass 1\).*syntax error' "$d" "$(pol n5c "$GOOD")"
+[ ! -e "$T/pwned3" ] && ok "after '\$\$': the shell command did not run" || bad "after '\$\$': the backslash command ran"
+d=$(mkrepo meta4); mig "$d" 20260101000000_f.sql <<EOF
+\! touch "$T/pwned1"
+EOF
+acc "a file that STARTS with a backslash command: the comment prefix keeps psql from running it" 1 'does not apply \(pass 1\)' "$d" "$(pol n5d "$GOOD")"
+[ ! -e "$T/pwned1" ] && ok "first line: the shell command did not run" || bad "first line: the backslash command ran"
 d=$(mkrepo notsuper); mig "$d" 20260101000000_f.sql <<'EOF'
 create table public.a (id int);
 copy public.a from program 'touch pwned';
 EOF
 acc "the migration role is not a superuser: COPY ... PROGRAM is refused" 1 'does not apply \(pass 1\).*(permission denied|must be superuser|must have privileges)' "$d" "$(pol n6 "$GOOD")"
+# the CREATEROLE escape: the role cannot give itself the program/file roles, directly or by SET ROLE to a member role
+rm -f "$T/prog-out"; echo "SECRET-C3-FILE" > "$T/secret.txt"
+d=$(mkrepo createrole1); mig "$d" 20260101000000_a.sql <<'EOF'
+grant pg_execute_server_program to postgres;
+EOF
+mig "$d" 20260102000000_b.sql <<EOF
+create table public.o (l text);
+copy public.o from program 'id > $T/prog-out';
+EOF
+acc "grant pg_execute_server_program to postgres fails at pass 1" 1 '20260101000000_a\.sql does not apply \(pass 1\).*(permission denied|must have|ADMIN)' "$d" "$(pol n6a "$GOOD")"
+[ ! -e "$T/prog-out" ] && ok "the program did not run" || bad "the COPY ... PROGRAM ran: $(cat "$T/prog-out")"
+d=$(mkrepo createrole2); mig "$d" 20260101000000_a.sql <<'EOF'
+grant pg_read_server_files to postgres;
+EOF
+mig "$d" 20260102000000_b.sql <<EOF
+create table public.o (l text);
+copy public.o from '$T/secret.txt';
+EOF
+runout cr2 "$d" "$(pol n6b "$GOOD")"
+[ "$RC" -eq 1 ] && has "grant pg_read_server_files to postgres fails at pass 1" "$OUT" '20260101000000_a\.sql does not apply \(pass 1\)' || bad "pg_read_server_files: exit $RC"
+hasnt "the file was not read (its content is not in the output)" "$OUT" 'SECRET-C3-FILE'
+for r in supabase_storage_admin supabase_auth_admin; do
+  d=$(mkrepo "cr3$r"); mig "$d" 20260101000000_a.sql <<EOF
+set role $r;
+grant pg_execute_server_program to postgres;
+EOF
+  acc "SET ROLE $r then the grant fails too (no member role has CREATEROLE)" 1 '20260101000000_a\.sql does not apply \(pass 1\).*(permission denied|must have|ADMIN)' "$d" "$(pol n6c "$GOOD")"
+done
+d=$(mkrepo bigfile); mkdir -p "$d/supabase/migrations"
+{ echo "create table public.a (id int);"; printf -- '-- '; head -c 140000 /dev/zero | tr '\0' x; echo; } > "$d/supabase/migrations/20260101000000_big.sql"
+acc "a file over one argument (128 KiB) is a rule 9 line, not a crash" 1 'rule 9: .*20260101000000_big\.sql does not apply \(pass 1\): the file is [0-9]+ bytes; C3 sends a file as one argument' "$d" "$(pol n6d "$GOOD")"
+d=$(mkrepo slow); mig "$d" 20260101000000_slow.sql <<'EOF'
+create table public.a (id int);
+select pg_sleep(30);
+EOF
+OUT="$T/out-slow.txt"; C3_FILE_TIMEOUT=3 bash "$CHECKS/access.sh" "$d" --policy-dir "$(pol slow "$GOOD")" >"$OUT" 2>&1; RC=$?
+[ "$RC" -eq 1 ] && ok "a migration that outlives the per-file timeout: exit 1, not a crash" || bad "timeout: exit $RC"
+has "the timeout is a rule 9 line naming the file" "$OUT" 'rule 9: .*20260101000000_slow\.sql does not apply \(pass 1\): timed out after 3s'
+hasnt "no traceback" "$OUT" 'Traceback'
 d=$(mkrepo ordered); mig "$d" 20260101000000_a.sql <<'EOF'
 create table public.a (id int primary key); alter table public.a enable row level security; revoke all on public.a from anon;
 create policy p on public.a for select to authenticated using (auth.uid() is not null);
@@ -197,7 +257,7 @@ drop policy if exists p on public.b; create policy p on public.b for select to a
 revoke insert, update, delete on public.b from authenticated;
 create or replace function public.g() returns int language sql stable as $$ select 1 $$; revoke execute on function public.g() from public, anon;
 EOF
-runout t1 "$d" "$(pol t1 '{"mode":"enforce","twice_from":"20261214"}')"
+runout t1 "$d" "$(pol t1 '{"mode":"enforce","schemas":["public"],"twice_from":"20261214"}')"
 [ "$RC" -eq 0 ] && ok "an old non-repeatable file (before the cut) and a repeatable new one: green" || { bad "twice1: exit $RC"; tail -8 "$OUT" | sed 's/^/       /'; }
 has "prints the cut and what it covers" "$OUT" 'apply twice from 20261214: 1 of 2 migrations are applied a second time; the other 1 are not held to it'
 has "says pg_dump was identical" "$OUT" 'pass 2: pg_dump --schema-only of public, storage is identical before and after'
@@ -205,7 +265,7 @@ d=$(mkrepo twice2); cp -r "$T/twice1/supabase" "$d/"; mig "$d" 20261215000000_ba
 create table public.c (id int primary key); alter table public.c enable row level security; revoke all on public.c from anon;
 create policy p on public.c for select to authenticated using (auth.uid() is not null); revoke insert, update, delete on public.c from authenticated;
 EOF
-acc "a file from the cut on that fails the second time -> red, named" 1 '20261215000000_bad\.sql does not apply a second time.*already exists' "$d" "$(pol t2 '{"mode":"enforce","twice_from":"20261214"}')"
+acc "a file from the cut on that fails the second time -> red, named" 1 '20261215000000_bad\.sql does not apply a second time.*already exists' "$d" "$(pol t2 '{"mode":"enforce","schemas":["public"],"twice_from":"20261214"}')"
 d=$(mkrepo twice3); mig "$d" 20261214000000_drift.sql <<'EOF'
 create table if not exists public.a (id int primary key); alter table public.a enable row level security; revoke all on public.a from anon;
 create policy "p" on public.a for select to authenticated using (auth.uid() is not null) ; revoke insert, update, delete on public.a from authenticated;
@@ -214,13 +274,13 @@ sed -i.bak 's/^create policy "p"/drop policy if exists "p" on public.a; create p
 mig "$d" 20261215000000_grow.sql <<'EOF'
 do $$ begin execute format('alter table public.a add column c%s int', (select count(*) from information_schema.columns where table_name = 'a' and table_schema = 'public')); end $$;
 EOF
-acc "a second apply that changes the schema (pg_dump differs) -> red" 1 'the second apply changed the schema.*\+CREATE|the second apply changed the schema.*c[0-9]' "$d" "$(pol t3 '{"mode":"enforce","twice_from":"20261214"}')"
+acc "a second apply that changes the schema (pg_dump differs) -> red" 1 'the second apply changed the schema.*\+CREATE|the second apply changed the schema.*c[0-9]' "$d" "$(pol t3 '{"mode":"enforce","schemas":["public"],"twice_from":"20261214"}')"
 d=$(mkrepo twice4); mig "$d" 20261214000000_x.sql <<'EOF'
 create table if not exists public.a (id int primary key); alter table public.a enable row level security; revoke all on public.a from anon;
 do $$ begin if not exists (select 1 from pg_policy where polname = 'p') then create policy p on public.a for select to authenticated using (auth.uid() is not null); end if; end $$;
 revoke insert, update, delete on public.a from authenticated;
 EOF
-acc "the pg_dump compare ignores only the random \\restrict token: an idempotent repeat is green" 0 'is identical before and after' "$d" "$(pol t4 '{"mode":"enforce","twice_from":"20261214"}')"
+acc "the pg_dump compare ignores only the random \\restrict token: an idempotent repeat is green" 0 'is identical before and after' "$d" "$(pol t4 '{"mode":"enforce","schemas":["public"],"twice_from":"20261214"}')"
 
 echo "== known cases (D8): listed with a reason, printed as known; wrong or stale entries do not help"
 d=$(mkrepo known); mig "$d" 20260101000000_k.sql <<'EOF'
@@ -232,30 +292,108 @@ create policy w on public.t for insert to authenticated with check (auth.uid() i
 grant insert on public.t to authenticated;
 EOF
 acc "unlisted: red" 1 'FINDING public\.t#anon:SELECT' "$d" "$(pol k0 "$GOOD")"
-acc "listed with a reason: green and printed as known with the reason" 0 'known +public\.t#anon:SELECT: rule 3:.*\[old case for the test\]' "$d" "$(pol k1 '{"mode":"enforce","known":[{"rule":"3","object":"public.t#anon:SELECT","reason":"old case for the test"},{"rule":"3","object":"public.t#anon:INSERT","reason":"old case for the test"}]}')"
-acc "listed under another rule number: still red" 1 'FINDING public\.t#anon:SELECT' "$d" "$(pol k2 '{"mode":"enforce","known":[{"rule":"4","object":"public.t#anon:SELECT","reason":"wrong rule"}]}')"
-acc "a list that covers SELECT does not cover a new anon INSERT grant" 1 'FINDING public\.t#anon:INSERT' "$d" "$(pol k3 '{"mode":"enforce","known":[{"rule":"3","object":"public.t#anon:SELECT","reason":"only select"}]}')"
-acc "an entry that is no longer present is noted, not an error" 0 'known case no longer present.*public\.gone' "$d" "$(pol k4 '{"mode":"enforce","known":[{"rule":"3","object":"public.t#anon:SELECT","reason":"r"},{"rule":"3","object":"public.t#anon:INSERT","reason":"r"},{"rule":"1","object":"public.gone","reason":"r"}]}')"
+acc "listed with a reason: green and printed as known with the reason" 0 'known +public\.t#anon:SELECT: rule 3:.*\[old case for the test\]' "$d" "$(pol k1 '{"mode":"enforce","schemas":["public"],"known":[{"rule":"3","object":"public.t#anon:SELECT","reason":"old case for the test"},{"rule":"3","object":"public.t#anon:INSERT","reason":"old case for the test"}]}')"
+acc "listed under another rule number: still red" 1 'FINDING public\.t#anon:SELECT' "$d" "$(pol k2 '{"mode":"enforce","schemas":["public"],"known":[{"rule":"4","object":"public.t#anon:SELECT","reason":"wrong rule"}]}')"
+acc "a list that covers SELECT does not cover a new anon INSERT grant" 1 'FINDING public\.t#anon:INSERT' "$d" "$(pol k3 '{"mode":"enforce","schemas":["public"],"known":[{"rule":"3","object":"public.t#anon:SELECT","reason":"only select"}]}')"
+acc "an entry that is no longer present is noted, not an error" 0 'known case no longer present.*public\.gone' "$d" "$(pol k4 '{"mode":"enforce","schemas":["public"],"known":[{"rule":"3","object":"public.t#anon:SELECT","reason":"r"},{"rule":"3","object":"public.t#anon:INSERT","reason":"r"},{"rule":"1","object":"public.gone","reason":"r"}]}')"
+
+echo "== fix round 1: what the review's six surviving mutants and the catalog shadows would have let through"
+d=$(mkrepo mut); mig "$d" 20260101000000_m.sql <<'EOF'
+create schema other;
+-- M03: a grant to PUBLIC (not anon) on a table
+create table public.t_pubgrant (id int); alter table public.t_pubgrant enable row level security;
+create policy p on public.t_pubgrant for select to authenticated using (auth.uid() is not null);
+revoke all on public.t_pubgrant from anon; revoke insert, update, delete on public.t_pubgrant from authenticated;
+grant select on public.t_pubgrant to public;
+-- M05: a function in a schema without default privileges (proacl is null: Postgres's own PUBLIC EXECUTE)
+create table other.t (id int); alter table other.t enable row level security;
+create policy p on other.t for select to authenticated using (auth.uid() is not null);
+revoke all on other.t from anon, authenticated;
+create function other.f_noacl() returns int language sql as $$ select 1 $$;
+-- M12: a definer function whose only SET is not search_path
+create function public.def_sto() returns int language sql security definer set statement_timeout = '5s' as $$ select 1 $$;
+revoke execute on function public.def_sto() from public, anon;
+-- M17: write grants whose only policy is for another role (service_role; anon)
+create table public.t_svc (id int); alter table public.t_svc enable row level security;
+revoke all on public.t_svc from anon; revoke select, update, delete on public.t_svc from authenticated;
+create policy p_read on public.t_svc for select to authenticated using (auth.uid() is not null);
+create policy p_svc on public.t_svc for insert to service_role with check (id > 0);
+create table public.t_anonpol (id int); alter table public.t_anonpol enable row level security;
+revoke all on public.t_anonpol from anon; revoke select, update, delete on public.t_anonpol from authenticated;
+create policy p_read on public.t_anonpol for select to authenticated using (auth.uid() is not null);
+create policy p_anon on public.t_anonpol for insert to anon with check (id > 0);
+-- M32: PUBLIC EXECUTE revoked, then granted to anon
+create function public.f_anon_only() returns int language sql as $$ select 1 $$;
+revoke execute on function public.f_anon_only() from public; grant execute on function public.f_anon_only() to anon;
+EOF
+runout mut "$d" "$(pol mut '{"mode":"enforce","schemas":["public","other"]}')"
+has "M03: a table granted to PUBLIC is a finding" "$OUT" 'FINDING public\.t_pubgrant#PUBLIC:SELECT: rule 3:'
+has "M05: a function with a null ACL in a schema without defaults has PUBLIC EXECUTE" "$OUT" 'FINDING other\.f_noacl\(\)#PUBLIC:EXECUTE: rule 3:'
+has "M12: a definer function with another SET has no search_path" "$OUT" 'FINDING public\.def_sto\(\)#search_path: rule 6:'
+has "M17: an INSERT grant with a policy only for service_role is a finding" "$OUT" 'FINDING public\.t_svc#INSERT: rule 8:'
+has "M17: an INSERT grant with a policy only for anon is a finding" "$OUT" 'FINDING public\.t_anonpol#INSERT: rule 8:'
+has "M32: anon EXECUTE after PUBLIC was revoked is a finding" "$OUT" 'FINDING public\.f_anon_only\(\)#anon:EXECUTE: rule 3:'
+d=$(mkrepo m31); mig "$d" 20260101000000_old.sql <<'EOF'
+create table public.a (id int primary key); alter table public.a enable row level security; revoke all on public.a from anon;
+create policy p on public.a for select to authenticated using (auth.uid() is not null); revoke insert, update, delete on public.a from authenticated;
+EOF
+mig "$d" 20261214000000_first.sql <<'EOF'
+create table public.b (id int primary key); alter table public.b enable row level security; revoke all on public.b from anon;
+create policy p on public.b for select to authenticated using (auth.uid() is not null); revoke insert, update, delete on public.b from authenticated;
+EOF
+mig "$d" 20261215000000_second.sql <<'EOF'
+create table if not exists public.c (id int primary key); alter table public.c enable row level security; revoke all on public.c from anon;
+drop policy if exists p on public.c; create policy p on public.c for select to authenticated using (auth.uid() is not null); revoke insert, update, delete on public.c from authenticated;
+EOF
+acc "M31: the FIRST file at the cut that fails the second time is red" 1 '20261214000000_first\.sql does not apply a second time.*already exists' "$d" "$(pol m31 '{"mode":"enforce","schemas":["public"],"twice_from":"20261214"}')"
+
+echo "== fix round 1: the catalog queries cannot be shadowed by a migration (search_path=pg_catalog)"
+d=$(mkrepo shadow); mig "$d" 20260101000000_s.sql <<'EOF'
+create function public.unnest(oid[]) returns setof oid language sql as $$ select oid from pg_roles where rolname = 'authenticated' $$;
+create function public.has_table_privilege(text, oid, text) returns boolean language sql as $$ select false $$;
+create table public.t_sh (id int primary key); alter table public.t_sh enable row level security;
+revoke all on public.t_sh from anon;
+create policy p_open on public.t_sh for select using (true);
+create policy p_ins on public.t_sh for insert to authenticated with check (id > 0);
+create policy p_upd on public.t_sh for update to authenticated using (id > 0) with check (id > 0);
+EOF
+runout shadow "$d" "$(pol shadow "$GOOD")"
+has "a shadowed unnest() does not hide the policy without TO (rule 4)" "$OUT" 'FINDING public\.t_sh#p_open: rule 4: policy reaches PUBLIC'
+has "a shadowed has_table_privilege() does not hide the DELETE grant (rule 8)" "$OUT" 'FINDING public\.t_sh#DELETE: rule 8:'
+
+echo "== fix round 1: schemas come from the policy only; the branch's supabase/config.toml is not read"
+d=$(mkrepo toml); mig "$d" 20260101000000_t.sql <<'EOF'
+create table public.t_open (id int);
+create schema decoy; create table decoy.d (id int); alter table decoy.d enable row level security;
+create policy p on decoy.d for select to authenticated using (auth.uid() is not null); revoke all on decoy.d from anon;
+EOF
+acc "without a config.toml: public is checked, the unprotected table is red" 1 'FINDING public\.t_open: rule 1' "$d" "$(pol toml1 "$GOOD")"
+printf '[api]\nschemas = ["decoy"]\n' > "$d/supabase/config.toml"
+acc "a branch whose config.toml narrows [api] schemas to decoy: public is still checked" 1 'FINDING public\.t_open: rule 1' "$d" "$(pol toml2 "$GOOD")"
+runout toml3 "$d" "$(pol toml3 "$GOOD")"
+has "the run says the schemas come from the policy" "$OUT" 'schemas public \(from checks\.access\.schemas of the policy\)'
+hasnt "decoy is not looked at" "$OUT" 'decoy [0-9]'
 
 echo "== config (validate-config.py): checks.access is optional, strict, and reasoned"
 V() { python3 -I "$CHECKS/validate-config.py" "$@"; }
 a() { p=$(mkpol "v$RANDOM" "{\"version\":1,\"checks\":{\"secrets\":{\"mode\":\"off\",\"reason\":\"x\"},\"destructive\":{\"mode\":\"off\",\"reason\":\"x\"},\"build\":{\"mode\":\"off\",\"reason\":\"x\"},\"access\":$1}}"); V "$p" "${@:2}"; }
-a '{"mode":"enforce"}' --check access --json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d=={"mode":"enforce","migrations":"supabase/migrations","known":[]}, d' && ok "defaults: migrations supabase/migrations, no known cases, no schemas key (the check reads config.toml, else public)" || bad "access defaults"
+a '{"mode":"enforce","schemas":["public"]}' --check access --json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d=={"mode":"enforce","schemas":["public"],"migrations":"supabase/migrations","known":[]}, d' && ok "defaults: migrations supabase/migrations, no known cases; schemas as the policy says" || bad "access defaults"
 p=$(mkpol vabsent '{"version":1,"checks":{"secrets":{"mode":"off","reason":"x"},"destructive":{"mode":"off","reason":"x"},"build":{"mode":"off","reason":"x"}}}')
 V "$p" --github-output | grep -qx 'run_access=false' && ok "absent checks.access = off (run_access=false)" || bad "absent access not off"
 V "$p" --check access --json | grep -q 'not configured' && ok "absent checks.access says 'not configured'" || bad "absent access reason"
 bad_cfg() { local out rc; out=$(a "$2" 2>&1); rc=$?; [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qiE -- "$3" && ok "$1" || { bad "$1 (rc $rc)"; printf '%s\n' "$out" | tail -3 | sed 's/^/       /'; }; }
 bad_cfg "off needs a reason" '{"mode":"off"}' "needs a non-empty 'reason'"
-bad_cfg "unknown key" '{"mode":"enforce","paths":["x"]}' "unknown key 'paths'"
-bad_cfg "known entry without a reason" '{"mode":"enforce","known":[{"rule":"3","object":"public.t#anon:SELECT"}]}' "needs a non-empty 'object'.*'reason'"
-bad_cfg "known entry with an empty reason" '{"mode":"enforce","known":[{"rule":"3","object":"public.t","reason":" "}]}' "non-empty 'reason'"
-bad_cfg "rule 9 cannot be listed" '{"mode":"enforce","known":[{"rule":"9","object":"x","reason":"r"}]}' "rule 9 cannot be listed"
-bad_cfg "rule must be a string" '{"mode":"enforce","known":[{"rule":3,"object":"x","reason":"r"}]}' "rule must be the string"
-bad_cfg "known entry with another key" '{"mode":"enforce","known":[{"rule":"3","object":"x","reason":"r","glob":"y"}]}' "only 'rule', 'object' and 'reason'"
+bad_cfg "enforce without schemas" '{"mode":"enforce"}' "schemas is required when mode is 'enforce'"
+bad_cfg "unknown key" '{"mode":"enforce","paths":["x"],"schemas":["public"]}' "unknown key 'paths'"
+bad_cfg "known entry without a reason" '{"mode":"enforce","schemas":["public"],"known":[{"rule":"3","object":"public.t#anon:SELECT"}]}' "needs a non-empty 'object'.*'reason'"
+bad_cfg "known entry with an empty reason" '{"mode":"enforce","schemas":["public"],"known":[{"rule":"3","object":"public.t","reason":" "}]}' "non-empty 'reason'"
+bad_cfg "rule 9 cannot be listed" '{"mode":"enforce","schemas":["public"],"known":[{"rule":"9","object":"x","reason":"r"}]}' "rule 9 cannot be listed"
+bad_cfg "rule must be a string" '{"mode":"enforce","schemas":["public"],"known":[{"rule":3,"object":"x","reason":"r"}]}' "rule must be the string"
+bad_cfg "known entry with another key" '{"mode":"enforce","schemas":["public"],"known":[{"rule":"3","object":"x","reason":"r","glob":"y"}]}' "only 'rule', 'object' and 'reason'"
 bad_cfg "schema name must be plain" '{"mode":"enforce","schemas":["public;drop"]}' "not a plain schema name"
-bad_cfg "migrations path with .." '{"mode":"enforce","migrations":"../x"}' "migrations must be a path inside the repo"
-bad_cfg "migrations path absolute" '{"mode":"enforce","migrations":"/etc"}' "migrations must be a path inside the repo"
-bad_cfg "twice_from with a slash" '{"mode":"enforce","twice_from":"a/b"}' "twice_from must be a file-name prefix"
+bad_cfg "migrations path with .." '{"mode":"enforce","schemas":["public"],"migrations":"../x"}' "migrations must be a path inside the repo"
+bad_cfg "migrations path absolute" '{"mode":"enforce","schemas":["public"],"migrations":"/etc"}' "migrations must be a path inside the repo"
+bad_cfg "twice_from with a slash" '{"mode":"enforce","schemas":["public"],"twice_from":"a/b"}' "twice_from must be a file-name prefix"
 a '{"mode":"enforce","schemas":["public","guesthouse"],"twice_from":"20261214","known":[{"rule":"8","object":"public.t#UPDATE","reason":"r"}]}' --block | grep -q 'Database access (C3)' && ok "the REVIEW.md block names C3 and its known cases" || bad "block lacks C3"
 
 echo "== the gate's wiring: off, must-run, and the policy comes from the policy dir"

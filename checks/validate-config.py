@@ -142,6 +142,7 @@ def effective(cfg):
                 out["schemas"] = str_list(c["schemas"], w + ".schemas", 1)
                 for x in out["schemas"]:
                     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", x): err(f"{w}.schemas: '{x}' is not a plain schema name (letters, digits, underscore)")
+            elif mode == "enforce": err(f"{w}.schemas is required when mode is 'enforce' (the exposed schemas; the branch's supabase/config.toml is not read, so a branch cannot narrow what is checked)")
             m = c.get("migrations", "supabase/migrations")
             if not nonempty_str(m) or m.startswith(("-", "/")) or ".." in m.split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+", m):
                 err(f"{w}.migrations must be a path inside the repo (default supabase/migrations; no leading '-' or '/', no '..')")

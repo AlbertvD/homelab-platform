@@ -3,10 +3,14 @@
 
   access.py <repo-dir> <cfg-json> <postgres-bin-dir> <work-dir>
 
-<cfg-json> is checks.access of the POLICY (the default branch's platform.config.json), never of the branch under test.
+<cfg-json> is checks.access of the POLICY (the default branch's platform.config.json), never of the branch under test;
+its `schemas` is required: nothing the branch carries (not its supabase/config.toml either) decides what is checked.
 The Postgres is a pinned build (checks/tools.tsv) started as the job user on a unix socket in <work-dir>; no TCP, no
 Docker, no sudo. checks/access-standin.sql gives it what Supabase provides (roles, auth, storage, extensions, default
-privileges). The migrations run as the role `postgres`, which is not a superuser, as on Supabase.
+privileges). The migrations run as the role `postgres`, which is neither a superuser nor CREATEROLE (the one deliberate difference
+from Supabase: with CREATEROLE a migration could grant itself pg_execute_server_program and run shell commands). Each file
+is sent to the server as one `psql -c` string, so psql never sees a backslash command. Every catalog query runs with
+search_path=pg_catalog, so a migration cannot shadow a catalog function.
 
 Rules (on the catalog of the applied end state, not on SQL text), in the exposed schemas; storage too for 4 and 5:
   1 RLS is enabled on every table.                       (FORCE RLS is not required.)
@@ -39,6 +43,8 @@ RULES = {"1": "RLS is enabled on every table", "2": "every RLS table has a polic
 HERE = os.path.dirname(os.path.abspath(__file__))
 STANDIN = os.path.join(HERE, "access-standin.sql")
 SUPERUSER, MIGRATOR = "supabase_admin", "postgres"
+ARG_MAX = 128 * 1024 - 1   # Linux: one argument (MAX_ARG_STRLEN) is at most 131072 bytes with its NUL
+FILE_TIMEOUT = int(os.environ.get("C3_FILE_TIMEOUT", "300"))   # seconds per migration file (the env var is for the self-test)
 
 
 def stop(msg):
@@ -79,16 +85,35 @@ class Pg:
             except Exception: pass
             self.started = False
 
-    def psql(self, user, sql=None, file=None, timeout=300, stmt_timeout_ms=0):
+    def psql(self, user, sql=None, file=None, timeout=300, stmt_timeout_ms=0, catalog=False):
         cmd = [f"{self.bin}/psql", "-X", "-q", "-h", self.sock, "-U", user, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-At"]
         env = dict(self.env)
         if stmt_timeout_ms: env["PGOPTIONS"] += f" -c statement_timeout={stmt_timeout_ms}"
+        if catalog: env["PGOPTIONS"] += " -c search_path=pg_catalog"   # a migration cannot shadow what the rules call
         cmd += ["-c", sql] if sql is not None else ["-f", file]
         return subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, timeout=timeout)
 
+    def migrate(self, path, timeout):
+        """Run one migration file as MIGRATOR: the whole file is ONE string given to `psql -c`. The server parses it, so a
+        backslash command is a syntax error, not a shell; the first line is a comment because a string that starts with a
+        backslash is run by psql as a meta-command. One implicit transaction per file. -> (rc, stderr)."""
+        data = b"-- C3\n" + open(path, "rb").read()
+        if len(data) > ARG_MAX:
+            return 1, f"the file is {len(data)} bytes; C3 sends a file as one argument and Linux allows {ARG_MAX} (split the migration)"
+        if b"\0" in data: return 1, "the file contains a NUL byte"
+        cmd = [os.fsencode(f"{self.bin}/psql"), b"-X", b"-q", b"-h", os.fsencode(self.sock), b"-U", MIGRATOR.encode(),
+               b"-d", b"postgres", b"-v", b"ON_ERROR_STOP=1", b"-At", b"-c", data]
+        env = dict(self.env); env["PGOPTIONS"] += " -c statement_timeout=120000"
+        try:
+            r = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               universal_newlines=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 1, f"timed out after {timeout}s (the check allows each file {timeout}s)"
+        return r.returncode, r.stderr
+
     def query(self, sql):
-        r = self.psql(SUPERUSER, f"select coalesce(jsonb_agg(t), '[]'::jsonb) from ({sql}) t")
+        r = self.psql(SUPERUSER, f"select coalesce(jsonb_agg(t), '[]'::jsonb) from ({sql}) t", catalog=True)
         if r.returncode: stop(f"a catalog query failed: {r.stderr.strip()[-300:]}")
         return json.loads(r.stdout)
 
@@ -100,29 +125,6 @@ class Pg:
         # the one thing pg_dump varies between two runs on the same database: since the 2025 security releases it
         # brackets the dump in "\restrict <random token>" / "\unrestrict <random token>"; the token is replaced
         return re.sub(r"^(\\(?:un)?restrict) \S+$", r"\1 TOKEN", r.stdout, flags=re.M)
-
-
-def api_schemas_from_config_toml(repo):
-    """[api] schemas of supabase/config.toml (Python 3.9 has no tomllib: this reads the one key)."""
-    p = os.path.join(repo, "supabase", "config.toml")
-    if not os.path.isfile(p): return None
-    txt = open(p, encoding="utf-8", errors="replace").read()
-    m = re.search(r"^\[api\]\s*$(.*?)(?=^\[|\Z)", txt, re.S | re.M)
-    if not m: return None
-    m = re.search(r"^\s*schemas\s*=\s*\[(.*?)\]", m.group(1), re.S | re.M)
-    if not m: return None
-    return re.findall(r"""["']([^"']+)["']""", re.sub(r"#.*", "", m.group(1)))
-
-
-def meta_command_line(path):
-    """First line (1-based) that starts a psql meta-command outside a dollar-quoted body, else 0. The Supabase migration
-    runner does not run them, and `\\!` would run a shell command as the job user."""
-    dq = None
-    for n, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
-        if dq is None and re.match(r"\s*\\", line): return n
-        for tag in re.findall(r"\$[A-Za-z_]*\$", line):
-            dq = tag if dq is None else (None if tag == dq else dq)
-    return 0
 
 
 def first_error(text):
@@ -243,10 +245,8 @@ def main():
     for e in cfg.get("known", []): known[(e["rule"], e["object"])] = e["reason"]
     mdir = cfg.get("migrations", "supabase/migrations")
     schemas = cfg.get("schemas")
-    src = "checks.access.schemas"
-    if not schemas:
-        schemas, src = api_schemas_from_config_toml(repo), "supabase/config.toml [api] schemas (the branch's own file; pin checks.access.schemas to fix it)"
-        if not schemas: schemas, src = ["public"], "default"
+    src = "checks.access.schemas of the policy"
+    if not schemas: stop("checks.access.schemas is required (the exposed schemas; the branch's supabase/config.toml is not read)")
     for s in schemas:
         if not IDENT.match(s): stop(f"schema name {s!r} is not a plain identifier")
     cut = cfg.get("twice_from")
@@ -259,7 +259,7 @@ def main():
     try:
         pg.start()
         r = pg.run([f"{bindir}/postgres", "--version"])
-        print(f"postgres: {r.stdout.strip()} (pinned build, started on a unix socket, no TCP); migrations run as role {MIGRATOR}, not a superuser")
+        print(f"postgres: {r.stdout.strip()} (pinned build, started on a unix socket, no TCP); migrations run as role {MIGRATOR}, not a superuser and not CREATEROLE")
         r = pg.psql(SUPERUSER, file=STANDIN)
         if r.returncode: stop(f"the Supabase stand-in does not load: {first_error(r.stderr)}")
 
@@ -273,13 +273,9 @@ def main():
         applied = 0
         for n in files:
             p = os.path.join(dirp, n)
-            ml = meta_command_line(p)
-            if ml:
-                problems9.append(f"rule 9: {mdir}/{n}:{ml}: a psql meta-command (backslash command); the Supabase migration runner does not run them")
-                break
-            r = pg.psql(MIGRATOR, file=p, stmt_timeout_ms=120000)
-            if r.returncode:
-                problems9.append(f"rule 9: {mdir}/{n} does not apply (pass 1): {first_error(r.stderr)}")
+            rc, err = pg.migrate(p, FILE_TIMEOUT)
+            if rc:
+                problems9.append(f"rule 9: {mdir}/{n} does not apply (pass 1): {first_error(err)}")
                 break
             applied += 1
         print(f"pass 1: {applied} of {len(files)} migrations applied" + ("" if applied == len(files) else " (stopped at the first failure)"))
@@ -312,9 +308,9 @@ def main():
                 dschemas = [s for s in dschemas if s in have]
                 before = pg.dump(dschemas)
                 for n in twice:
-                    r = pg.psql(MIGRATOR, file=os.path.join(dirp, n), stmt_timeout_ms=120000)
-                    if r.returncode:
-                        problems9.append(f"rule 9: {mdir}/{n} does not apply a second time: {first_error(r.stderr)}")
+                    rc, err = pg.migrate(os.path.join(dirp, n), FILE_TIMEOUT)
+                    if rc:
+                        problems9.append(f"rule 9: {mdir}/{n} does not apply a second time: {first_error(err)}")
                 after = pg.dump(dschemas)
                 if before != after:
                     d = [l for l in difflib.unified_diff(before.splitlines(), after.splitlines(), "after pass 1", "after pass 2", lineterm="", n=0)

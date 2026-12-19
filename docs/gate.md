@@ -126,9 +126,9 @@ push run.
   the policy comes from the default branch). Only `mode` (`enforce` or `off`) and, for `off`, `reason`. Opting in
   means the repo has installed the rule files (next section).
 - `checks.access` (C3) is **optional** (absent = off, "not configured"; the policy comes from the default branch, so a branch
-  cannot list its own cases). `enforce` keys, all optional: `migrations` (default `supabase/migrations`), `schemas` (the
-  exposed schemas; default: `[api] schemas` of `supabase/config.toml`, else `public`; that file is the branch's own, so
-  pin `schemas` here once the live list is known), `twice_from` (a file-name prefix such as `20261214`: migrations whose
+  cannot list its own cases). `enforce` needs `schemas` (the exposed schemas, e.g. `["public"]`; **required**, and
+  `supabase/config.toml` is never read, so a branch cannot narrow what is checked); optional: `migrations` (default
+  `supabase/migrations`), `twice_from` (a file-name prefix such as `20261214`: migrations whose
   name sorts at or after it are applied a second time, see C3 below) and `known` (a list of `{rule, object, reason}`,
   `rule` the string `"1"` to `"8"`, `object` the key the check prints before a finding, `reason` mandatory; rule 9 cannot
   be listed).
@@ -348,12 +348,16 @@ counts; text scans cannot see them.
   Postgres 15.8; the minor gap does not matter for catalog rules. It starts under the `ci-plain` limits with
   `dynamic_shared_memory_type=mmap` (no `/dev/shm` use) and `max_connections=20`.
 - **What it assumes Supabase provides.** `checks/access-standin.sql` (every statement says which Supabase file it copies):
-  the roles `anon`, `authenticated`, `service_role`, `authenticator`, `postgres` (the migration role: **not** a superuser,
-  as on Supabase), `supabase_auth_admin`, `supabase_storage_admin`; the `auth` schema (`users` with `id`, `email`,
+  the roles `anon`, `authenticated`, `service_role`, `authenticator`, `postgres` (the migration role: not a superuser, as
+  on Supabase, **and not CREATEROLE, unlike Supabase**: see "What runs from the repo"), `supabase_auth_admin`,
+  `supabase_storage_admin` (also without CREATEROLE); the `auth` schema (`users` with `id`, `email`,
   `raw_user_meta_data`; `uid()`, `role()`, `email()`, `jwt()`); the `storage` schema (`buckets`, `objects` with RLS on and
   the grants Supabase gives, `foldername()`, `filename()`, `extension()`); the `extensions` schema with `pgcrypto`; and
-  Supabase's default privileges on `public` (ALL on every new table, function and sequence to the four API roles), so a
-  wide-open grant shows up as it does live. Not provided: pgvector, pg_cron, pg_net, vault. A migration that needs them
+  the default privileges **as read from the live Supabase database (`pg_default_acl`, read-only, 2026-12-19)**: for
+  objects created by `postgres` in `public`, tables give `anon` SELECT and `authenticated` SELECT, INSERT, UPDATE, DELETE,
+  sequences give `authenticated` SELECT and USAGE, and there are no function defaults (a new function keeps Postgres's own
+  PUBLIC EXECUTE); in `storage`, for `supabase_storage_admin`, the four API roles get the table, sequence and function
+  grants the stand-in lists. No other schema (guesthouse included) has default privileges. Not provided: pgvector, pg_cron, pg_net, vault. A migration that needs them
   fails at pass 1 with the real error (learning-indonesian is not in the first release for this reason). The contrib
   extensions that ship with the build are available (`btree_gist`, `unaccent`, `pgcrypto`, ...).
 - **Rules.** In the exposed schemas (`storage` is added for 4 and 5):
@@ -378,13 +382,26 @@ counts; text scans cannot see them.
 - **Output.** Every rule prints what it looked at (counts per schema) and each finding as `schema.object#detail: rule N:
   text`; listed cases print as `known` with their reason. Exit 0 passed, 1 findings or a migration that does not apply,
   2 could not check.
-- **What runs from the repo.** Only the migrations, as SQL, in the throwaway database, as a role that is not a
-  superuser (`COPY ... PROGRAM` and file access are refused). A line that starts a psql backslash command is refused (the
-  Supabase runner does not run them either), so a migration cannot run a shell command through psql. No repo script and no
-  package install runs.
+- **What runs from the repo.** Only the migrations, as SQL, in the throwaway database. Three things keep a migration from
+  reaching the job user's shell or files:
+  1. The migration role is not a superuser **and not CREATEROLE** (nor are the two service owner roles it can `SET ROLE`
+     to). This is the one deliberate difference from Supabase: on Postgres 15 a CREATEROLE role can grant itself
+     `pg_execute_server_program` or `pg_read_server_files` and then `COPY ... PROGRAM` runs a command as the job user. Here
+     `grant pg_execute_server_program to postgres` fails at pass 1 (tests, also through `SET ROLE`). A migration that
+     creates or alters roles stops at pass 1 with the real error; neither repo's migrations do.
+  2. **psql never parses a migration.** Each file is sent as one string with `psql -c`, prefixed with a comment line
+     (a string that starts with a backslash is run by psql as a command). The server parses it, so a backslash command (at
+     the start of a line, in the middle of one, or after a `'$$'` literal) is a syntax error and nothing runs. Limits: one
+     argument is at most 128 KiB on Linux, so a larger file is a rule 9 line ("split the migration"; the largest file in
+     either repo today is 34 KB); and each file runs as **one implicit transaction** (`CREATE INDEX CONCURRENTLY` and a
+     file's own `BEGIN`/`COMMIT` behave accordingly).
+  3. The rules' catalog queries run with `search_path=pg_catalog`, so a migration cannot create `public.unnest()` or
+     `public.has_table_privilege()` and blind a rule.
+
+  Each file has 300 s; a file that outlives it is a rule 9 line, not a crash. No repo script and no package install runs.
 - **What it does not prove.** What a policy *expression* does (the attack tests do that); anything changed by hand in the
-  live database; objects that exist only live; materialized views (rule 7 is about views only); the stand-in's default
-  privileges for the `postgres` role are copied from Supabase's init SQL and were not read from a live database.
+  live database; objects that exist only live; materialized views (rule 7 is about views only); defaults that live may have gained since the 2026-12-19 `pg_default_acl`
+  read.
 
 ## Changing a pinned tool
 
