@@ -365,6 +365,13 @@ newd pd8r; printf '%s\n' 'podman compose down --volumes' > "$d/x.sh"; commit "$d
 newd pd8g; printf '%s\n' 'podman compose up -d' > "$d/x.sh"; commit "$d"; expect "shell: near-miss 'podman compose up -d' → 0" 0 destructive.sh "$d" "PASS"
 newd pd9r; printf '%s\n' 'podman-compose down -v' > "$d/x.sh"; commit "$d"; expect "shell: podman-compose down -v → 1" 1 destructive.sh "$d" "destructive"
 newd pd9g; printf '%s\n' 'podman-compose down' > "$d/x.sh"; commit "$d"; expect "shell: near-miss 'podman-compose down' → 0" 0 destructive.sh "$d" "PASS"
+# T27 fix 1: same red/green edges as the shell eval
+newd fx0r; printf '%s\n' '"db:reset": "docker compose down -v",' > "$d/x.sh"; commit "$d"; expect "shell: json-script → 1" 1 destructive.sh "$d" "destructive"
+newd fx1r; printf '%s\n' 'sh -c '\''podman compose down --volumes'\''' > "$d/x.sh"; commit "$d"; expect "shell: sh-c → 1" 1 destructive.sh "$d" "destructive"
+newd fx2r; printf '%s\n' '$(docker compose down -v)' > "$d/x.sh"; commit "$d"; expect "shell: subshell → 1" 1 destructive.sh "$d" "destructive"
+newd fx3r; printf '%s\n' 'docker compose down -fv' > "$d/x.sh"; commit "$d"; expect "shell: combined-fv → 1" 1 destructive.sh "$d" "destructive"
+newd fx4r; printf '%s\n' 'docker compose down -vt 0' > "$d/x.sh"; commit "$d"; expect "shell: combined-vt → 1" 1 destructive.sh "$d" "destructive"
+newd fx5g; printf '%s\n' 'docker compose down && ls -v' > "$d/x.sh"; commit "$d"; expect "shell: near-miss 'docker compose down && ls -v' → 0" 0 destructive.sh "$d" "PASS"
 # F9
 newd r9; echo "select 1;" > "$d/supabase/migrations/1.sql"; mkdir -p "$d/db"; echo "drop table t;" > "$d/db/seed.SQL"; commit "$d"
 expect "F9 upper-case .SQL extension is matched → 1" 1 destructive.sh "$d" "drop-table"

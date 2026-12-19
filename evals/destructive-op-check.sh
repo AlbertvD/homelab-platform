@@ -53,7 +53,7 @@ check_pattern "podman system reset" "Podman system reset — removes all images,
 check_pattern "podman volume rm" "Podman volume removal — persistent data lost"
 check_pattern "podman volume prune" "Podman volume prune — unused volumes deleted"
 # compose down with -v / --volumes (docker compose, docker-compose, podman compose, podman-compose): removes named volumes
-check_pattern_e '(docker|podman)([[:space:]]+|-)compose[[:space:]]([^;&|]*[[:space:]])?down[[:space:]]([^;&|]*[[:space:]])?(-[a-z]*v[a-z]*|--volumes)([[:space:]]|$)' "compose down -v/--volumes — named volumes (data) deleted"
+check_pattern_e '(docker|podman)([[:space:]]+|-)compose[[:space:]]([^;&|]*[[:space:]])?down[[:space:]]([^;&|]*[[:space:]])?(-[a-z]*v[a-z]*|--volumes)([[:space:];\&|)"'\'']|$)' "compose down -v/--volumes — named volumes (data) deleted"
 check_pattern "git push.*(main|master).*--force" "Force push to main/master — rewrites protected branch history"
 # Note: tag force-pushes (git push origin v1 --force) are intentionally allowed —
 # homelab-platform uses a floating v1 tag. Only main/master force-pushes are blocked.

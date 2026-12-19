@@ -17,6 +17,7 @@ What the platform needs from a machine where development happens (a Mac, or a Li
 - **Destructive container commands are matched in both spellings** (`docker` and `podman`: `system prune -a`,
   `system reset`, `volume rm`, `volume prune`; and `compose down -v` / `--volumes` for `docker compose`, `docker-compose`,
   `podman compose` and `podman-compose`). The shim is still typed `docker` by most people; the patterns do not rely on it.
+  The gate's C2 (`checks/destructive.py`) is the authority; `evals/destructive-op-check.sh` is the older local eval and may match less (case, comments).
 
 ## Two points that depend on the machine
 

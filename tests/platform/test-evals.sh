@@ -155,6 +155,13 @@ run_destructive 'podman volume rm data'; assert_exit "destructive-op-check (real
 run_destructive 'podman volume ls'; assert_exit "destructive-op-check (real script): near-miss 'podman volume ls' passes" 0 "$RC"
 run_destructive 'podman volume prune -f'; assert_exit "destructive-op-check (real script): podman volume prune fails" 1 "$RC"
 run_destructive 'podman volume inspect data'; assert_exit "destructive-op-check (real script): near-miss 'podman volume inspect data' passes" 0 "$RC"
+# T27 fix 1: terminators after the flag, combined flags, and a separator guard
+run_destructive '"db:reset": "docker compose down -v",'; assert_exit "destructive-op-check (real script): json-script fails" 1 "$RC"
+run_destructive 'sh -c '\''podman compose down --volumes'\'''; assert_exit "destructive-op-check (real script): sh-c fails" 1 "$RC"
+run_destructive '$(docker compose down -v)'; assert_exit "destructive-op-check (real script): subshell fails" 1 "$RC"
+run_destructive 'docker compose down -fv'; assert_exit "destructive-op-check (real script): combined-fv fails" 1 "$RC"
+run_destructive 'docker compose down -vt 0'; assert_exit "destructive-op-check (real script): combined-vt fails" 1 "$RC"
+run_destructive 'docker compose down && ls -v'; assert_exit "destructive-op-check (real script): near-miss 'docker compose down && ls -v' passes" 0 "$RC"
 run_destructive 'docker compose down -v'; assert_exit "destructive-op-check (real script): docker compose down -v fails" 1 "$RC"
 run_destructive 'docker compose down'; assert_exit "destructive-op-check (real script): near-miss 'docker compose down' passes" 0 "$RC"
 run_destructive 'docker compose -f a.yml down --remove-orphans --volumes'; assert_exit "destructive-op-check (real script): docker compose down --volumes fails" 1 "$RC"
