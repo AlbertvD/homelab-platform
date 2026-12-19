@@ -7,6 +7,9 @@
 # then runs the self-tests with the new rows. Fails closed: a missing or malformed checksum, a failed download
 # or failing self-tests leave tools.tsv exactly as it was and exit non-zero (2 could not do it, 1 tests failed).
 #
+# postgres (theseus-rs/postgresql-binaries, C3): there is no combined checksum file; each asset has its own <asset>.sha256
+# next to it in the release. Both are fetched and put together. The version is theseus-rs's <major>.<minor>.<release>.
+#
 # semgrep (a pypi-linux-x64 row): reads https://pypi.org/pypi/semgrep/<version>/json, takes the one manylinux_*_x86_64
 # wheel (url and digests.sha256; the url must be on files.pythonhosted.org), rewrites the row and regenerates the lock
 # checks/semgrep-requirements.txt with 'uv pip compile --generate-hashes --only-binary :all:' for that wheel's
@@ -23,7 +26,7 @@ CURL="${UPDATE_TOOLS_CURL:-curl}"; UV="${UPDATE_TOOLS_UV:-uv}"
 LOCKREL="checks/semgrep-requirements.txt"; LOCK="$(dirname "$TOOLS")/semgrep-requirements.txt"
 stop() { echo "COULD NOT UPDATE: $*" >&2; exit 2; }
 name="${1:-}"; ver="${2:-}"
-[ -n "$name" ] && [ -n "$ver" ] || stop "usage: update-tools.sh <gitleaks|node|bun|supabase|semgrep> <version>"
+[ -n "$name" ] && [ -n "$ver" ] || stop "usage: update-tools.sh <gitleaks|node|bun|supabase|postgres|semgrep> <version>"
 printf '%s' "$ver" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || stop "version must look like 1.2.3, got '$ver'"
 [ -f "$TOOLS" ] || stop "$TOOLS not found"
 
@@ -44,9 +47,13 @@ case "$name" in
     base="https://github.com/supabase/cli/releases/download/v$ver"; sums="$base/checksums.txt"
     asset_linux="supabase_${ver}_linux_amd64.tar.gz";    inner_linux="supabase"
     asset_darwin="supabase_${ver}_darwin_arm64.tar.gz"; inner_darwin="supabase" ;;
+  postgres)
+    base="https://github.com/theseus-rs/postgresql-binaries/releases/download/$ver"; sums=""
+    asset_linux="postgresql-$ver-x86_64-unknown-linux-gnu.tar.gz";  inner_linux="postgresql-$ver-x86_64-unknown-linux-gnu/bin/postgres"
+    asset_darwin="postgresql-$ver-aarch64-apple-darwin.tar.gz";     inner_darwin="postgresql-$ver-aarch64-apple-darwin/bin/postgres" ;;
   semgrep) ;;
-  git) stop "the git row is edited by hand (docs/gate.md); update-tools.sh does gitleaks, node, bun, supabase or semgrep" ;;
-  *) stop "unknown tool '$name' (gitleaks, node, bun, supabase or semgrep)" ;;
+  git) stop "the git row is edited by hand (docs/gate.md); update-tools.sh does gitleaks, node, bun, supabase, postgres or semgrep" ;;
+  *) stop "unknown tool '$name' (gitleaks, node, bun, supabase, postgres or semgrep)" ;;
 esac
 
 SUMS="$(mktemp "${TMPDIR:-/tmp}/update-tools.XXXXXX")"; NEW="$(mktemp "${TMPDIR:-/tmp}/update-tools.XXXXXX")"; BACKUP="$(mktemp "${TMPDIR:-/tmp}/update-tools.XXXXXX")"; LOCKBACKUP="$(mktemp "${TMPDIR:-/tmp}/update-tools.XXXXXX")"
@@ -80,7 +87,15 @@ print("\t".join([u["url"],h,m.group(1)]))' "$SUMS") || stop "PyPI json for semgr
   if "${TESTCMD[@]}"; then echo "OK: semgrep $ver is pinned in $TOOLS and $LOCKREL. Compare the row with https://pypi.org/project/semgrep/$ver/#files, then commit."; exit 0; fi
   undo; echo "FAIL: the self-tests failed with semgrep $ver; $TOOLS and $LOCKREL are back to what they were" >&2; exit 1
 fi
-$CURL -fsSL --retry 3 -o "$SUMS" "$sums" || stop "cannot download the checksum file $sums"
+if [ "$name" = postgres ]; then
+  : >"$SUMS"; for a in "$asset_linux" "$asset_darwin"; do
+    $CURL -fsSL --retry 3 -o "$SUMS.one" "$base/$a.sha256" || { rm -f "$SUMS.one"; stop "cannot download $base/$a.sha256"; }
+    cat "$SUMS.one" >>"$SUMS"; echo >>"$SUMS"; rm -f "$SUMS.one"
+  done
+  sums="$base/<asset>.sha256"
+else
+  $CURL -fsSL --retry 3 -o "$SUMS" "$sums" || stop "cannot download the checksum file $sums"
+fi
 [ -s "$SUMS" ] || stop "the checksum file is empty: $sums"
 
 sum_of() {  # exact file name, sha256sum format 'hash  name' (optionally '*name')

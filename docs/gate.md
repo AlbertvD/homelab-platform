@@ -1,7 +1,7 @@
 # The gate
 
 `gate.yml` is a reusable workflow. An app repo calls it at one pinned commit and makes its image job wait for it.
-It runs six checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
+It runs seven checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
 passed.
 
 | Check | Job id | What it does | Time limit |
@@ -11,6 +11,7 @@ passed.
 | C5 typecheck, tests, build | `build` | the lockfile's TypeScript, then the configured commands, with node and bun fetched and verified | 20 min |
 | C6 database errors may not be ignored | `dberrors` | the repo's own TypeScript reads the types of `@supabase/*` and judges every database result: its `error` must be handled (see "C6" below). Own job: pinned node and bun, frozen `--ignore-scripts` install, no repo command | 10 min |
 | C7 controls come from the component library | `controls` | scans the current content of configured paths for hand-built controls (`<button>`, `<input>`, `<select>`, `<textarea>`, a handler or `role="button"` on another lowercase tag, `createElement` of those, any `.jsx`) | 5 min |
+| C3 database access | `access` | the repo's migrations are applied to a throwaway Postgres 15 (a pinned build, started as the job user on a unix socket: no Docker, no sudo) and the **applied end state** is judged from the catalog: RLS, policies, grants to `anon`/PUBLIC, `SECURITY DEFINER`, views, public storage buckets (see "C3" below) | 10 min |
 | C8 rules equal the platform's | `rules` | only for a repo that opts in (`checks.rules`): `.claude/rules/platform/` holds exactly the platform's `templates/rules` at the gate's own commit, as committed files (see "C8" below). Reads git objects only: no repo code, no tool fetch | 5 min |
 
 ## Connect an app repo
@@ -52,8 +53,8 @@ Rules for the caller side (they are what makes "only a commit that passed can de
   `always()`, `!failure()` or `!cancelled()` on their own: a skipped gate would then let the image build.
 - The image job is in the same workflow as the `gate` call. No `workflow_run` hand-over, and no `paths-ignore` on the
   push trigger (a push that skips the workflow skips the gate).
-- `needs: gate` means the whole called workflow: its nine jobs (`resolve-platform`, `config`, `secrets`,
-  `destructive`, `build`, `controls`, `dberrors`, `rules`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
+- `needs: gate` means the whole called workflow: its ten jobs (`resolve-platform`, `config`, `secrets`,
+  `destructive`, `build`, `controls`, `dberrors`, `rules`, `access`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
   `success`.
 - Deploy on push to the default branch only. A pull request runs the gate and builds nothing.
 
@@ -103,7 +104,8 @@ push run.
     "build":       { "mode": "enforce", "commands": ["bun run typecheck", "bun run test"], "projects": [], "not_projects": [], "tests": { "runner": "vitest" } },
     "controls":    { "mode": "enforce", "paths": ["src/**"], "exclude": [{ "glob": "src/components/ui/**", "reason": "the component library itself" }], "replacements": { "button": "use <Button> from components/ui" } },
     "dberrors":    { "mode": "enforce", "projects": ["tsconfig.json"], "paths": ["src/**"], "exclude": [{ "glob": "**/*.test.ts", "reason": "tests" }], "handlers": [] },
-    "rules":       { "mode": "enforce" }
+    "rules":       { "mode": "enforce" },
+    "access":      { "mode": "enforce", "schemas": ["public"], "twice_from": "20261214", "known": [{ "rule": "3", "object": "public.polls#anon:SELECT", "reason": "fixed in the follow-up task" }] }
   }
 }
 ```
@@ -123,6 +125,13 @@ push run.
 - `checks.rules` (C8) is **optional** (absent = off, "not configured"; a branch cannot switch it on or off for itself,
   the policy comes from the default branch). Only `mode` (`enforce` or `off`) and, for `off`, `reason`. Opting in
   means the repo has installed the rule files (next section).
+- `checks.access` (C3) is **optional** (absent = off, "not configured"; the policy comes from the default branch, so a branch
+  cannot list its own cases). `enforce` needs `schemas` (the exposed schemas, e.g. `["public"]`; **required**, and
+  `supabase/config.toml` is never read, so a branch cannot narrow what is checked); optional: `migrations` (default
+  `supabase/migrations`), `twice_from` (a file-name prefix such as `20261214`: migrations whose
+  name sorts at or after it are applied a second time, see C3 below) and `known` (a list of `{rule, object, reason}`,
+  `rule` the string `"1"` to `"8"`, `object` the key the check prints before a finding, `reason` mandatory; rule 9 cannot
+  be listed).
 - `summary_paths` (optional) only **adds** globs to the list the top of the summary watches.
 - `checks.secrets.allow` entries have exactly `reason`, `rules` (rule ids) and `commits` (full 40-character ids).
   They hide those rules in those commits only.
@@ -144,6 +153,10 @@ push run.
   to copy), or a `db-error-ok: <reason>` marker in a comment-only line directly above the **first line of the
   statement**, or trailing on that line. One marker allows every unhandled site of that statement. The run lists
   every marker it finds and the run summary lists every added one.
+- C3: `checks.access.known` in `platform.config.json`, one entry per finding with a reason (the same file is the policy:
+  it is read from the default branch, so a pull request cannot add its own). The key is exactly what the run prints
+  before `: rule N:`, e.g. `public.polls#anon:SELECT`, `public.polls#Family members can view polls`,
+  `storage.buckets#recipe-photos`. An entry that matches no finding any more is printed as a note: remove it.
 - They apply **after merge**. A commit id names a commit: after a squash or rebase merge the id changes. Order:
   merge the pull request, then list the id the secret has **on the default branch** in a follow-up commit.
 - A pull request cannot list its own: the branch's copy of these files is not read.
@@ -321,11 +334,83 @@ Three kinds of row:
 A change to the format or to the lock rules lands in both repos: homelab-configs picks the new homelab-platform commit
 through its `platform-commit` file.
 
+## C3 database access
+
+`checks/access.sh` applies the repo's migrations (`supabase/migrations/NNN_name.sql`, in file-name order, as the Supabase
+CLI does; other files are named and not applied; `supabase/seed.sql` is data and is not applied) to an empty Postgres and
+judges what the database looks like **at the end**, from the catalog. A later `REVOKE`, `DROP POLICY` or `ALTER ... SET`
+counts; text scans cannot see them.
+
+- **Where it runs.** A pinned Postgres 15.20.0 build (`checks/tools.tsv`, `postgres` rows; theseus-rs/postgresql-binaries,
+  built in GitHub Actions from the git.postgresql.org source tag; the platform pins the hash it computed, and the
+  release's own `.sha256` matched) is unpacked by `fetch-tool.sh`, initialised in a fresh temp directory and started as
+  the job user with no TCP socket, only a unix socket. No Docker, no sudo, no network after the tool fetch. Live is
+  Postgres 15.8; the minor gap does not matter for catalog rules. It starts under the `ci-plain` limits with
+  `dynamic_shared_memory_type=mmap` (no `/dev/shm` use) and `max_connections=20`.
+- **What it assumes Supabase provides.** `checks/access-standin.sql` (every statement says which Supabase file it copies):
+  the roles `anon`, `authenticated`, `service_role`, `authenticator`, `postgres` (the migration role: not a superuser, as
+  on Supabase, **and not CREATEROLE, unlike Supabase**: see "What runs from the repo"), `supabase_auth_admin`,
+  `supabase_storage_admin` (also without CREATEROLE); the `auth` schema (`users` with `id`, `email`,
+  `raw_user_meta_data`; `uid()`, `role()`, `email()`, `jwt()`); the `storage` schema (`buckets`, `objects` with RLS on and
+  the grants Supabase gives, `foldername()`, `filename()`, `extension()`); the `extensions` schema with `pgcrypto`; and
+  the default privileges **as read from the live Supabase database (`pg_default_acl`, read-only, 2026-12-19)**: for
+  objects created by `postgres` in `public`, tables give `anon` SELECT and `authenticated` SELECT, INSERT, UPDATE, DELETE,
+  sequences give `authenticated` SELECT and USAGE, and there are no function defaults (a new function keeps Postgres's own
+  PUBLIC EXECUTE); in `storage`, for `supabase_storage_admin`, the four API roles get the table, sequence and function
+  grants the stand-in lists. No other schema (guesthouse included) has default privileges. Not provided: pgvector, pg_cron, pg_net, vault. A migration that needs them
+  fails at pass 1 with the real error (learning-indonesian is not in the first release for this reason). The contrib
+  extensions that ship with the build are available (`btree_gist`, `unaccent`, `pgcrypto`, ...).
+- **Rules.** In the exposed schemas (`storage` is added for 4 and 5):
+  1. RLS is enabled on every table (FORCE RLS is not required), and on `storage.buckets` and `storage.objects`.
+  2. Every RLS table has at least one policy.
+  3. No grant to `anon` or PUBLIC on a table, view, sequence, column or function. PUBLIC `EXECUTE` counts (Postgres
+     gives it by default; `REVOKE ... FROM PUBLIC` is the fix). Functions that `return trigger` are exempt.
+  4. No policy that reaches PUBLIC or `anon` (no `TO`, `TO public`, `TO anon`), on the exposed schemas and on
+     `storage`; no storage bucket with `public = true`.
+  5. No policy `USING (true)` or `WITH CHECK (true)`, also not `TO authenticated`.
+  6. Every `SECURITY DEFINER` function sets `search_path` (`''` or a list) and is not executable by PUBLIC or `anon`
+     (a trigger function is exempt from the execute part). The functions the stand-in creates in `auth` and `storage`
+     (`auth.uid()`, `storage.foldername()` and the others) must end as the stand-in made them: definition, owner,
+     `SECURITY DEFINER` flag and settings are compared before and after the migrations (`pg_get_functiondef`); a change
+     or a drop is a rule 6 finding, key `auth.uid()#stand-in`. New functions and triggers there stay allowed.
+  7. Every view uses `security_invoker`.
+  8. An INSERT, UPDATE or DELETE grant to `authenticated` on an RLS table needs a permissive policy for that command
+     that reaches `authenticated`; otherwise the write is refused silently (the T24 lesson).
+  9. Something was checked: at least one migration, at least one table in total across the listed schemas, every migration
+     applies, and with `twice_from` the second apply (below). Rule 9 cannot be listed.
+- **Apply twice.** With `twice_from`, every migration at or after that name is applied a second time on top of the end
+  state: each must succeed, and `pg_dump --schema-only` of the exposed schemas plus `storage` must be identical before
+  and after (the only thing normalised is the random token of pg_dump's `\restrict`/`\unrestrict` lines). Older files
+  are not held to it; the run prints the cut and the counts.
+- **Output.** Every rule prints what it looked at (counts per schema) and each finding as `schema.object#detail: rule N:
+  text`; listed cases print as `known` with their reason. Exit 0 passed, 1 findings or a migration that does not apply,
+  2 could not check.
+- **What runs from the repo.** Only the migrations, as SQL, in the throwaway database. Three things keep a migration from
+  reaching the job user's shell or files:
+  1. The migration role is not a superuser **and not CREATEROLE** (nor are the two service owner roles it can `SET ROLE`
+     to). This is the one deliberate difference from Supabase: on Postgres 15 a CREATEROLE role can grant itself
+     `pg_execute_server_program` or `pg_read_server_files` and then `COPY ... PROGRAM` runs a command as the job user. Here
+     `grant pg_execute_server_program to postgres` fails at pass 1 (tests, also through `SET ROLE`). A migration that
+     creates or alters roles stops at pass 1 with the real error; neither repo's migrations do.
+  2. **psql never parses a migration.** Each file is sent as one string with `psql -c`, prefixed with a comment line
+     (a string that starts with a backslash is run by psql as a command). The server parses it, so a backslash command (at
+     the start of a line, in the middle of one, or after a `'$$'` literal) is a syntax error and nothing runs. Limits: one
+     argument is at most 128 KiB on Linux, so a larger file is a rule 9 line ("split the migration"; the largest file in
+     either repo today is 34 KB); and each file runs as **one implicit transaction** (`CREATE INDEX CONCURRENTLY` and a
+     file's own `BEGIN`/`COMMIT` behave accordingly).
+  3. The rules' catalog queries run with `search_path=pg_catalog`, so a migration cannot create `public.unnest()` or
+     `public.has_table_privilege()` and blind a rule.
+
+  Each file has 300 s; a file that outlives it is a rule 9 line, not a crash, and the server backend running it is terminated (and waited for) before the next file runs. No repo script and no package install runs.
+- **What it does not prove.** What a policy *expression* does (the attack tests do that); anything changed by hand in the
+  live database; objects that exist only live; materialized views (rule 7 is about views only); defaults that live may have gained since the 2026-12-19 `pg_default_acl`
+  read.
+
 ## Changing a pinned tool
 
 `checks/update-tools.sh <name> <version>` fetches the upstream checksum files, rewrites the rows of that tool in
 `checks/tools.tsv`, prints the old and new rows for review and runs the self-tests. It fails closed if a checksum is
-missing. It handles gitleaks, node, bun, supabase and semgrep. Rows of other tools (semgrep and git included) stay byte-identical. For semgrep it reads PyPI's JSON, takes the
+missing. It handles gitleaks, node, bun, supabase, postgres and semgrep. For postgres (theseus-rs/postgresql-binaries) there is no combined checksum file: it fetches the `.sha256` that sits next to each of the two archives. Rows of other tools (semgrep and git included) stay byte-identical. For semgrep it reads PyPI's JSON, takes the
 one `manylinux_*_x86_64` wheel (url on `files.pythonhosted.org`, `digests.sha256`) and regenerates the lock with `uv`;
 it needs `uv`, and refuses unless the new lock pins that version and lists the wheel's sha256. The git row is edited by
 hand.

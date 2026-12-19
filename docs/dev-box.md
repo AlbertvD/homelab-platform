@@ -3,7 +3,7 @@
 What the platform needs from a machine where development happens (a Mac, or a Linux box with rootless Podman):
 
 - **Pinned tools installed from `checks/tools.tsv`.** The gate reads versions and hashes from that one file
-  (`gitleaks`, `node`, `bun`, `supabase`, `semgrep`, and the minimum `git`). A machine that installs tools some other way
+  (`gitleaks`, `node`, `bun`, `supabase`, `postgres`, `semgrep`, and the minimum `git`; `postgres` is a whole unpacked build, and C3 runs its `bin/postgres`, `initdb`, `psql` and `pg_dump`). A machine that installs tools some other way
   must still match the rows.
 - **`docker` works.** On a Podman machine `docker` is the podman-docker shim, and `DOCKER_HOST` points at the user's
   Podman socket (`unix:///run/user/<uid>/podman/podman.sock`). Rootless means no ports below 1024, `host.containers.internal`

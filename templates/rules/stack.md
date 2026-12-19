@@ -14,6 +14,7 @@ Each rule line below says "enforced by C<n> (scope)" or "not enforced". Where it
 - C1 secrets: gitleaks over the full history.
 - C2 destructive operations: `DROP TABLE`, `rm -rf /` and the like, in configured paths.
 - C5 typecheck, tests, build: the configured commands; tests only as `testing.md` says.
+- C3 database access: the migrations are applied to a throwaway Postgres and the end state is judged: RLS on every table, a policy per RLS table, no grant or policy open to `anon` or PUBLIC, no public storage bucket, no `(true)` policy, `SECURITY DEFINER` functions with `search_path`, views with `security_invoker`, and no write grant without a policy. Known cases are listed with a reason in `checks.access.known`.
 - C6 database errors: a Supabase result whose `error` is not handled, in configured paths.
 - C7 controls: hand-built controls, in configured paths. See `ui.md`.
 - C8 rules: when `checks.rules` is enforce, these files must equal the platform's copy at the pinned commit. C8 proves the files are present and not excluded at the project layer; user, local and managed settings, and a repo rule that overrides, are not visible. Fix: run `checks/install-rules.sh <repo-dir>` from the platform at that commit and commit `.claude/rules/platform/`.
