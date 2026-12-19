@@ -8,14 +8,14 @@ on:
 
 jobs:
   safety:
-    uses: AlbertvD/homelab-platform/.github/workflows/safety.yml@v1
+    uses: AlbertvD/homelab-platform/.github/workflows/safety.yml@v2
     with:
       run_compose_validate: true
     secrets: inherit
 
   test:
     needs: safety
-    uses: AlbertvD/homelab-platform/.github/workflows/test.yml@v1
+    uses: AlbertvD/homelab-platform/.github/workflows/test.yml@v2
     with:
       run_unit: true
       run_api: true
@@ -26,7 +26,7 @@ jobs:
   build:
     needs: test
     if: github.ref == 'refs/heads/main'
-    uses: AlbertvD/homelab-platform/.github/workflows/build-push.yml@v1
+    uses: AlbertvD/homelab-platform/.github/workflows/build-push.yml@v2
     with:
       context: .
       dockerfile: ./Dockerfile
