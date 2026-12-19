@@ -1,12 +1,12 @@
 # Three roles
 
-Approved by the owner on 2026-12-14; rewritten and approved on 2026-12-15 after steps 0 and 1 (rules that were never used merged or dropped, two gaps closed; rules 5, 14 and 15 worded for any plan); tweaked and approved on 2026-12-17 after steps 2 to 3b (rules 4, 7, 12 and 14; rule 16 added).
+Approved by the owner on 2026-12-14; rewritten and approved on 2026-12-15 after steps 0 and 1 (rules that were never used merged or dropped, two gaps closed; rules 5, 14 and 15 worded for any plan); tweaked and approved on 2026-12-17 after steps 2 to 3b (rules 4, 7, 12 and 14; rule 16 added); rule 2 widened on 2026-12-19 in the first weekly review (one approval per named chain of pull requests).
 How the roles pass work to each other: [handoff.md](handoff.md).
 
 ## Roles
 
 1. **Size decides the process.** A small fix needs one agent. Normal work needs a director, builder and reviewer. Login, access, deleting data, money, secrets and production: the design is checked before building, and a fresh reviewer checks the end.
-2. **Who changes what.** Only the director changes the brief or the checks. Once the builder has started, a change is a new version of the brief, and the builder confirms it. Only the owner changes the goal and approves pushes and merges.
+2. **Who changes what.** Only the director changes the brief or the checks. Once the builder has started, a change is a new version of the brief, and the builder confirms it. Only the owner changes the goal and approves pushes and merges. One approval may cover a chain of pull requests the director names in advance; the director merges each only when all its checks pass, and any deviation (a failing check, an extra commit or pull request, different content) goes back to the owner first. Live changes, deploys and messages keep their own approval.
 3. **Danger** (access, lost data, money, secrets): stop and tell the owner now.
 
 ## Director
