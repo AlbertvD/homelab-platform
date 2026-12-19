@@ -3,12 +3,12 @@
 
   validate-config.py <repo-dir>                  print run.<check>=true|false and effective settings
   validate-config.py <repo-dir> --check NAME --json   print that check's settings as JSON
-  validate-config.py <repo-dir> --github-output  print run_<check>=true|false (secrets, destructive, build, controls, dberrors, rules) (the config job appends this to GITHUB_OUTPUT)
+  validate-config.py <repo-dir> --github-output  print run_<check>=true|false (secrets, destructive, build, controls, dberrors, rules, access) (the config job appends this to GITHUB_OUTPUT)
   validate-config.py <repo-dir> --all-json       print {"checks": effective settings per check, "summary_paths": [...]} (the run summary)
   validate-config.py <repo-dir> --block [--policy-sha SHA]   a short markdown "already enforced by the gate" block
 <repo-dir> is the POLICY dir (the default branch's copy), never the checked-out branch.
 Exit 0 valid, 2 invalid/missing (could not check). Unknown keys anywhere = 2.
-checks.controls (C7), checks.dberrors (C6) and checks.rules (C8) are optional: absent means off with the reason "not configured"; enforce needs paths
+checks.controls (C7), checks.dberrors (C6), checks.rules (C8) and checks.access (C3) are optional: absent means off with the reason "not configured"; enforce needs paths
 (C6 also needs projects: the tsconfig files its TypeScript programs are built from).
 summary_paths (optional, top level): extra globs the run summary lists when a change touches them; it only adds to the built-in list.
 """
@@ -22,10 +22,11 @@ CHECKS = {
     "controls": {"mode", "reason", "paths", "exclude", "replacements"},
     "dberrors": {"mode", "reason", "projects", "paths", "exclude", "handlers", "notifiers"},
     "rules": {"mode", "reason"},
+    "access": {"mode", "reason", "schemas", "migrations", "twice_from", "known"},
 }
 FILE_GLOB = re.compile(r"\*\.|\.(tsx|jsx|ts|js|mjs)$")   # paths of C7 are directory globs (T22 v1.2); exclude may use file patterns
 OPTIONAL = {"controls": {"mode": "off", "reason": "not configured"}, "dberrors": {"mode": "off", "reason": "not configured"},
-            "rules": {"mode": "off", "reason": "not configured"}}   # absent = off (T22 F1: a required key would deadlock the pin bump)
+            "rules": {"mode": "off", "reason": "not configured"}, "access": {"mode": "off", "reason": "not configured"}}   # absent = off (T22 F1: a required key would deadlock the pin bump)
 errors = []
 def err(m): errors.append(m)
 
@@ -136,6 +137,31 @@ def effective(cfg):
             out["exclude"] = reasoned(c.get("exclude", []), w + ".exclude", "glob")
             out["handlers"] = str_list(c.get("handlers", []), w + ".handlers")
             out["notifiers"] = reasoned(c.get("notifiers", []), w + ".notifiers", "name")
+        if name == "access":
+            if "schemas" in c:
+                out["schemas"] = str_list(c["schemas"], w + ".schemas", 1)
+                for x in out["schemas"]:
+                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", x): err(f"{w}.schemas: '{x}' is not a plain schema name (letters, digits, underscore)")
+            m = c.get("migrations", "supabase/migrations")
+            if not nonempty_str(m) or m.startswith(("-", "/")) or ".." in m.split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+", m):
+                err(f"{w}.migrations must be a path inside the repo (default supabase/migrations; no leading '-' or '/', no '..')")
+            else: out["migrations"] = m
+            if "twice_from" in c:
+                t = c["twice_from"]
+                if not nonempty_str(t) or not re.fullmatch(r"[A-Za-z0-9._-]+", t): err(f"{w}.twice_from must be a file-name prefix such as '20261214' (migrations from there on are applied twice)")
+                else: out["twice_from"] = t
+            known = []
+            if not isinstance(c.get("known", []), list): err(f"{w}.known must be a list")
+            else:
+                for i, e in enumerate(c.get("known", [])):
+                    if not isinstance(e, dict) or set(e) - {"rule", "object", "reason"}:
+                        err(f"{w}.known[{i}] must be an object with only 'rule', 'object' and 'reason'"); continue
+                    if e.get("rule") not in {"1", "2", "3", "4", "5", "6", "7", "8"}:
+                        err(f"{w}.known[{i}].rule must be the string '1' to '8' (rule 9 cannot be listed)"); continue
+                    if not nonempty_str(e.get("object")) or not nonempty_str(e.get("reason")):
+                        err(f"{w}.known[{i}] needs a non-empty 'object' (the key the check prints) and a non-empty 'reason'"); continue
+                    known.append({"rule": e["rule"], "object": e["object"], "reason": e["reason"]})
+            out["known"] = known
         if name == "build":
             out["commands"] = str_list(c.get("commands", []), w + ".commands", 1) if mode == "enforce" or "commands" in c else []
             out["projects"] = str_list(c.get("projects", []), w + ".projects")
@@ -160,7 +186,7 @@ def block(res, sha):
     """The short list REVIEW.md points at, generated from the effective settings so it cannot drift from them."""
     code = lambda x: "`" + str(x).replace("`", "'") + "`"
     out = [f"**Already enforced by the gate** (generated from platform.config.json{' at ' + code(sha) if sha else ''}; reviewers: do not spend findings on these):"]
-    sec, des, bld, ctl, dbe, rul = res["secrets"], res["destructive"], res["build"], res["controls"], res["dberrors"], res["rules"]
+    sec, des, bld, ctl, dbe, rul, acc = res["secrets"], res["destructive"], res["build"], res["controls"], res["dberrors"], res["rules"], res["access"]
     out.append("- Secrets (C1): gitleaks over the full history, platform rules" + (f", {len(sec['allow'])} allowlist entr{'y' if len(sec['allow']) == 1 else 'ies'}" if sec["mode"] == "enforce" else "") if sec["mode"] == "enforce"
                else f"- Secrets (C1): OFF, reason: {sec['reason']}")
     if des["mode"] == "enforce":
@@ -180,6 +206,10 @@ def block(res, sha):
     else: out.append(f"- Database errors may not be ignored (C6): OFF, reason: {dbe['reason']}")
     if rul["mode"] == "enforce": out.append("- Rules (C8): `.claude/rules/platform/` equals the platform's `templates/rules` at the pinned commit (committed files, whole set)")
     else: out.append(f"- Rules (C8): OFF, reason: {rul['reason']}")
+    if acc["mode"] == "enforce":
+        out.append("- Database access (C3): the migrations in " + code(acc["migrations"]) + " applied to a throwaway Postgres, then RLS, grants, policies, SECURITY DEFINER functions, views and public buckets judged from the catalog"
+                   + (f"; {len(acc['known'])} known case(s) listed" if acc["known"] else ""))
+    else: out.append(f"- Database access (C3): OFF, reason: {acc['reason']}")
     return "\n".join(out)
 
 def main():

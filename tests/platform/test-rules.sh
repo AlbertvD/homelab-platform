@@ -169,7 +169,7 @@ R() { bash "$P/checks/run.sh" "$@"; }
 out=$(R "$g" --list --policy-ref HEAD 2>&1); rc=$?
 [ $rc -eq 0 ] && printf '%s' "$out" | grep -qx 'run.rules=true' && ok "--list prints run.rules=true when enforced" || { bad "--list (rc=$rc)"; printf '%s\n' "$out" | head; }
 out=$(R "$g" --list --block --policy-ref HEAD 2>&1); printf '%s' "$out" | grep -q 'Rules (C8)' && ok "--list --block has a C8 line" || { bad "--block lacks C8"; printf '%s\n' "$out"; }
-python3 -I "$P/checks/validate-config.py" "$(mkpol gh1 "$CFG_ALL")" --github-output | tail -1 | grep -qx 'run_rules=false' && ok "validator: absent key prints run_rules=false" || bad "validator absent"
-python3 -I "$P/checks/validate-config.py" "$(mkpol gh2 "$RCFG")" --github-output | tail -1 | grep -qx 'run_rules=true' && ok "validator: enforce prints run_rules=true" || bad "validator enforce"
+python3 -I "$P/checks/validate-config.py" "$(mkpol gh1 "$CFG_ALL")" --github-output | grep -qx 'run_rules=false' && ok "validator: absent key prints run_rules=false" || bad "validator absent"
+python3 -I "$P/checks/validate-config.py" "$(mkpol gh2 "$RCFG")" --github-output | grep -qx 'run_rules=true' && ok "validator: enforce prints run_rules=true" || bad "validator enforce"
 
 summary "rules"

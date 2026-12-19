@@ -173,7 +173,7 @@ def main():
     if hex40(sha): out += [f"Policy commit: `{sha}`. The checks obey this commit's `platform.config.json`, `.gitleaksignore` and `platform-old-cases/`, never the branch's own copy.", ""]
     # ---- settings (policy text: shown fenced, because on a push to the default branch it is the pushed commit) ----
     L = []
-    for name in ("secrets", "destructive", "build", "controls", "dberrors", "rules"):
+    for name in ("secrets", "destructive", "build", "controls", "dberrors", "rules", "access"):
         c = checks[name]
         L.append(f"{name:<12}{c['mode']}")
         if c["mode"] == "off": L.append(f"  reason: {show(c['reason'])}")
@@ -185,6 +185,9 @@ def main():
             if name == "dberrors": L.append("  projects: " + ", ".join(show(p) for p in c["projects"]))
             L.append("  paths: " + ", ".join(show(p) for p in c["paths"]))
             if c["exclude"]: L.append("  excluded: " + ", ".join(show(e["glob"]) for e in c["exclude"]))
+        if name == "access" and c["mode"] == "enforce":
+            L.append("  migrations: " + show(c["migrations"]) + "; schemas: " + (", ".join(show(x) for x in c["schemas"]) if "schemas" in c else "(from supabase/config.toml, else public)")
+                     + "; apply twice from: " + (show(c["twice_from"]) if "twice_from" in c else "off") + f"; known cases: {len(c['known'])}")
         if name == "build" and c["mode"] == "enforce":
             L.append("  projects: " + (", ".join(show(p) for p in c["projects"]) or "(found automatically)"))
             L.append("  commands, in order:")

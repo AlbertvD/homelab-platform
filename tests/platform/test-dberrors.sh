@@ -620,7 +620,7 @@ vc "mode off with a reason -> 0, run.dberrors=false" 0 "run.dberrors=false" '{"m
 vc "projects must be a list of non-empty strings -> 2" 2 "projects" '{"mode":"enforce","projects":[""],"paths":["src/**"]}'
 p=$(mkpol vabs "$CFG_ALL"); out=$(VC "$p"); rc=$?
 [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q "run.dberrors=false" && printf '%s' "$out" | grep -q 'not configured' && ok "absent checks.dberrors -> off, 'not configured' (a required key would deadlock the pin bump)" || bad "absent dberrors (rc=$rc)"
-out=$(VC "$p" --github-output); [ "$(printf '%s\n' "$out" | tail -2 | head -1)" = "run_dberrors=false" ] && ok "--github-output has run_dberrors before run_rules" || bad "--github-output: $out"
+out=$(VC "$p" --github-output); [ "$(printf '%s\n' "$out" | tail -3 | head -1)" = "run_dberrors=false" ] && ok "--github-output has run_dberrors before run_rules" || bad "--github-output: $out"
 out=$(VC "$(mkpol vblk "$(dcfg)")" --block); printf '%s' "$out" | grep -qi "database errors" && ok "--block names C6 when it is on" || { bad "--block"; echo "$out"; }
 
 summary "test-dberrors"

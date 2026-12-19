@@ -338,6 +338,15 @@ NODE_STUB="$UT/curl-node"; sed 's|f="$UT_SRV/$(basename "$url")"|f="$UT_SRV/$(ba
 mktools; out=$(CHECKS_TOOLS_FILE="$UT/tools.tsv" UPDATE_TOOLS_CURL="$NODE_STUB" UPDATE_TOOLS_TEST_CMD=true bash "$CHECKS/update-tools.sh" node 9.9.9 2>&1); rc=$?
 { [ $rc -eq 0 ] && awk -F'\t' '$1=="node" && $2=="9.9.9" && $4 ~ /node-v9\.9\.9-linux-x64\.tar\.gz$/ && $6=="node-v9.9.9-linux-x64/bin/node"' "$UT/tools.tsv" | grep -q .; } && ok "update node: .tar.gz asset and the path inside it" || { bad "update node (rc=$rc)"; echo "$out" | tail -4; }
 
+# postgres (C3): theseus-rs has no combined checksum file, each asset has its own <asset>.sha256 (the stub serves them by name)
+printf '%s  postgresql-9.9.9-x86_64-unknown-linux-gnu.tar.gz\n' "$H1" > "$UT/srv/postgresql-9.9.9-x86_64-unknown-linux-gnu.tar.gz.sha256"
+printf '%s  postgresql-9.9.9-aarch64-apple-darwin.tar.gz\n' "$H2" > "$UT/srv/postgresql-9.9.9-aarch64-apple-darwin.tar.gz.sha256"
+mktools; out=$(ut postgres 9.9.9 2>&1); rc=$?
+{ [ $rc -eq 0 ] && awk -F'\t' -v h="$H1" '$1=="postgres" && $2=="9.9.9" && $3=="linux-x64" && $5==h && $6=="postgresql-9.9.9-x86_64-unknown-linux-gnu/bin/postgres"' "$UT/tools.tsv" | grep -q . \
+  && awk -F'\t' -v h="$H2" '$1=="postgres" && $2=="9.9.9" && $3=="darwin-arm64" && $5==h && $6=="postgresql-9.9.9-aarch64-apple-darwin/bin/postgres"' "$UT/tools.tsv" | grep -q . ; } && ok "update postgres: both rows from the two per-asset .sha256 files, with the path inside the archive" || { bad "update postgres (rc=$rc)"; printf '%s\n' "$out" | tail -4; }
+rm "$UT/srv/postgresql-9.9.9-aarch64-apple-darwin.tar.gz.sha256"; mktools; before=$(cat "$UT/tools.tsv"); ut postgres 9.9.9 >/dev/null 2>&1; rc=$?
+{ [ $rc -eq 2 ] && [ "$(cat "$UT/tools.tsv")" = "$before" ]; } && ok "update postgres: one .sha256 cannot be downloaded -> 2, file untouched" || bad "postgres missing .sha256 (rc=$rc)"
+
 echo "== C1 per-rule counts (for the hand runs)"
 d=$(mkrepo cnt); cfg "$d" "$CFG_ALL"; echo "t1 = ghp_$(rand 36 'A-Za-z0-9')" > "$d/a.txt"; echo "x = \"whsec""_$(rand 24 'A-Za-z0-9')\"" > "$d/b.txt"; commit "$d"
 run_expect "a failing run counts findings per rule: 'by rule: github-pat=1 ... platform-stripe-webhook-secret=1'" 1 "by rule:.*github-pat=1.*platform-stripe-webhook-secret=1|by rule:.*platform-stripe-webhook-secret=1.*github-pat=1" bash "$CHECKS/secrets.sh" "$d"

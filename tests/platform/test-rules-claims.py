@@ -28,7 +28,7 @@ runsh = (ROOT / "checks/run.sh").read_text()
 runsh_ids = set(re.search(r"for c in ([a-z ]+); do", runsh).group(1).split())
 
 print("== the gate's check ids")
-check("gate.yml names checks C1, C2, C5, C6, C7 and C8", set(by_id) == {"C1", "C2", "C5", "C6", "C7", "C8"}, str(sorted(by_id)))
+check("gate.yml names checks C1, C2, C3, C5, C6, C7 and C8", set(by_id) == {"C1", "C2", "C3", "C5", "C6", "C7", "C8"}, str(sorted(by_id)))
 check("each C<n> job id is in decide.py's CHECKS and in run.sh's loop", set(by_id.values()) == decide_ids == runsh_ids, f"{set(by_id.values())} {decide_ids} {runsh_ids}")
 
 rules = sorted((ROOT / "templates/rules").glob("*.md"))
