@@ -109,8 +109,20 @@ class Pg:
             r = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                universal_newlines=True, timeout=timeout)
         except subprocess.TimeoutExpired:
-            return 1, f"timed out after {timeout}s (the check allows each file {timeout}s)"
+            # subprocess kills psql, not the server backend running the file: end it before anything else runs
+            gone = self.end_backends()
+            return 1, (f"timed out after {timeout}s (the check allows each file {timeout}s); "
+                       + ("the server backend running it was ended" if gone else "the server backend running it did NOT end"))
         return r.returncode, r.stderr
+
+    def end_backends(self):
+        """Terminate every backend of the migration role and wait (up to 15 s) until none is left. -> True if gone."""
+        count = f"select count(*) from pg_stat_activity where usename = '{MIGRATOR}' and pid <> pg_backend_pid()"
+        for _ in range(30):
+            r = self.psql(SUPERUSER, f"select pg_terminate_backend(pid) from pg_stat_activity where usename = '{MIGRATOR}' and pid <> pg_backend_pid(); {count}", catalog=True)
+            if r.returncode == 0 and r.stdout.split()[-1:] == ["0"]: return True
+            time.sleep(0.5)
+        return False
 
     def query(self, sql):
         r = self.psql(SUPERUSER, f"select coalesce(jsonb_agg(t), '[]'::jsonb) from ({sql}) t", catalog=True)
@@ -178,10 +190,20 @@ def collect(pg, schemas):
       from pg_policy p join pg_class c on c.oid = p.polrelid join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = any({SS}) order by 1, 2, 3""")
     buckets = pg.query("select id, name, public from storage.buckets where public order by id")
-    return tables, grants, funcs, pols, buckets
+    srls = pg.query("select c.relname o, c.relrowsecurity rls from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+                    "where n.nspname = 'storage' and c.relname in ('buckets', 'objects') order by 1")
+    return tables, grants, funcs, pols, buckets, srls
 
 
-def judge(schemas, tables, grants, funcs, pols, buckets):
+def stand_in_funcs(pg):
+    """Definition, owner, SECURITY DEFINER and settings of every function the stand-in made in auth and storage."""
+    rows = pg.query("""select n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' f,
+        pg_get_functiondef(p.oid) def, pg_get_userbyid(p.proowner) owner, p.prosecdef definer, p.proconfig cfg
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('auth', 'storage') order by 1""")
+    return {r["f"]: r for r in rows}
+
+
+def judge(schemas, tables, grants, funcs, pols, buckets, storage_rls=(), fn_before=None, fn_after=None):
     """-> (findings [(rule, key, detail)], looked {rule: text})"""
     F, L = [], {}
     tabs = [t for t in tables if t["k"] in ("r", "p")]
@@ -191,6 +213,9 @@ def judge(schemas, tables, grants, funcs, pols, buckets):
     for t in tabs:
         if not t["rls"]: F.append(("1", key(t), "row level security is off"))
         elif t["npol"] == 0: F.append(("2", key(t), "RLS is on and the table has no policy (everything is denied)"))
+    L["1"] += f"; storage {len(storage_rls)} of buckets, objects"
+    for t in storage_rls:
+        if not t["rls"]: F.append(("1", f"storage.{t['o']}", "row level security is off on a storage table (anon holds every grant on it)"))
     funcs_api = [f for f in funcs if not f["trig"]]
     L["3"] = (per(tables, "tables, views, sequences") + "; "
               + per(funcs_api, "functions (trigger functions are exempt)"))
@@ -221,6 +246,14 @@ def judge(schemas, tables, grants, funcs, pols, buckets):
             F.append(("6", k + "#search_path", "no SET search_path"))
         if not f["trig"] and f["anon_exec"]:
             F.append(("6", k + "#execute", "executable by anon or PUBLIC"))
+    if fn_before is not None:
+        L["6"] += f"; {len(fn_before)} stand-in functions in auth and storage kept as the stand-in made them"
+        for k, b in sorted(fn_before.items()):
+            a = (fn_after or {}).get(k)
+            if a is None: F.append(("6", k + "#stand-in", "a function the Supabase stand-in provides was dropped"))
+            elif a != b:
+                what = [n for n in ("def", "owner", "definer", "cfg") if a[n] != b[n]]
+                F.append(("6", k + "#stand-in", "a function the Supabase stand-in provides was changed (" + ", ".join({"def": "definition", "owner": "owner", "definer": "SECURITY DEFINER flag", "cfg": "settings"}[w] for w in what) + ")"))
     views = [t for t in tables if t["k"] == "v"]
     L["7"] = per(views, "views")
     for v in views:
@@ -263,6 +296,7 @@ def main():
         r = pg.psql(SUPERUSER, file=STANDIN)
         if r.returncode: stop(f"the Supabase stand-in does not load: {first_error(r.stderr)}")
 
+        fn_before = stand_in_funcs(pg)
         dirp = os.path.join(repo, mdir)
         names = sorted(os.listdir(dirp)) if os.path.isdir(dirp) else []
         files = [n for n in names if MIGRATION.match(n) and os.path.isfile(os.path.join(dirp, n)) and not os.path.islink(os.path.join(dirp, n))]
@@ -281,10 +315,10 @@ def main():
         print(f"pass 1: {applied} of {len(files)} migrations applied" + ("" if applied == len(files) else " (stopped at the first failure)"))
 
         if not problems9:
-            tables, grants, funcs, pols, buckets = collect(pg, schemas)
+            tables, grants, funcs, pols, buckets, srls = collect(pg, schemas)
             ntab = sum(1 for t in tables if t["k"] in ("r", "p"))
             if ntab == 0: problems9.append(f"rule 9: 0 tables in {', '.join(schemas)} after {len(files)} migrations (nothing to check)")
-            findings, looked = judge(schemas, tables, grants, funcs, pols, buckets)
+            findings, looked = judge(schemas, tables, grants, funcs, pols, buckets, srls, fn_before, stand_in_funcs(pg))
             seen = set()
             for rule in sorted(RULES):
                 if rule == "9": continue

@@ -233,6 +233,56 @@ OUT="$T/out-slow.txt"; C3_FILE_TIMEOUT=3 bash "$CHECKS/access.sh" "$d" --policy-
 [ "$RC" -eq 1 ] && ok "a migration that outlives the per-file timeout: exit 1, not a crash" || bad "timeout: exit $RC"
 has "the timeout is a rule 9 line naming the file" "$OUT" 'rule 9: .*20260101000000_slow\.sql does not apply \(pass 1\): timed out after 3s'
 hasnt "no traceback" "$OUT" 'Traceback'
+BASE='create table public.a (id int primary key); alter table public.a enable row level security; revoke all on public.a from anon;
+create policy p on public.a for select to authenticated using (auth.uid() is not null); revoke insert, update, delete on public.a from authenticated;'
+echo "== fix 2: storage RLS and the stand-in's auth/storage functions"
+for tb in objects buckets; do
+  d=$(mkrepo strls_$tb); mig "$d" 20260101000000_a.sql <<<"$BASE
+alter table storage.$tb disable row level security;"
+  runout strls_$tb "$d" "$(pol strls_$tb "$GOOD")"
+  [ "$RC" -eq 1 ] && ok "rule 1: RLS switched off on storage.$tb is red" || bad "storage.$tb RLS off: exit $RC"
+  has "rule 1 names storage.$tb" "$OUT" "FINDING storage\\.$tb: rule 1: row level security is off on a storage table"
+done
+d=$(mkrepo strls_ok); mig "$d" 20260101000000_a.sql <<<"$BASE
+alter table storage.objects disable row level security; alter table storage.objects enable row level security;"
+acc "storage RLS switched off and on again is green" 0 'PASS' "$d" "$(pol strls_ok "$GOOD")"
+d=$(mkrepo fn_uid); mig "$d" 20260101000000_a.sql <<<"$BASE
+create or replace function auth.uid() returns uuid language sql stable as \$\$ select '00000000-0000-0000-0000-000000000001'::uuid \$\$;"
+runout fn_uid "$d" "$(pol fn_uid "$GOOD")"
+[ "$RC" -eq 1 ] && ok "rule 6: auth.uid() rewritten is red" || bad "auth.uid rewrite: exit $RC"
+has "rule 6 names auth.uid() and the definition" "$OUT" 'FINDING auth\.uid\(\)#stand-in: rule 6: a function the Supabase stand-in provides was changed \(definition\)'
+d=$(mkrepo fn_own); mig "$d" 20260101000000_a.sql <<<"$BASE
+alter function storage.foldername(text) security definer; alter function auth.role() set search_path = public;"
+runout fn_own "$d" "$(pol fn_own "$GOOD")"
+has "rule 6: a changed SECURITY DEFINER flag is red" "$OUT" 'FINDING storage\.foldername\(name text\)#stand-in: rule 6: .*SECURITY DEFINER flag'
+has "rule 6: changed settings are red" "$OUT" 'FINDING auth\.role\(\)#stand-in: rule 6: .*settings'
+d=$(mkrepo fn_drop); mig "$d" 20260101000000_a.sql <<<"$BASE
+drop function auth.email();"
+acc "rule 6: a dropped stand-in function is red" 1 'FINDING auth\.email\(\)#stand-in: rule 6: .*dropped' "$d" "$(pol fn_drop "$GOOD")"
+d=$(mkrepo fn_new); mig "$d" 20260101000000_a.sql <<<"$BASE
+create function public.on_user() returns trigger language plpgsql security definer set search_path = '' as \$\$ begin return new; end \$\$;
+create trigger t after insert on auth.users for each row execute function public.on_user();
+create function auth.helper() returns int language sql as \$\$ select 1 \$\$;
+create function storage.helper() returns int language sql as \$\$ select 1 \$\$;"
+acc "a trigger on auth.users and new functions in auth and storage stay green" 0 'PASS' "$d" "$(pol fn_new "$GOOD")"
+d=$(mkrepo slow2); mig "$d" 20260101000000_a.sql <<<"$BASE"
+mig "$d" 20260102000000_b.sql <<'EOF'
+create table if not exists public.marks (id int primary key);
+alter table public.marks enable row level security; revoke all on public.marks from anon;
+do $$ begin if exists (select 1 from public.marks) then perform pg_sleep(30); end if; end $$;
+insert into public.marks values (1) on conflict do nothing;
+drop policy if exists mp on public.marks; create policy mp on public.marks for select to authenticated using (auth.uid() is not null);
+revoke insert, update, delete on public.marks from authenticated;
+EOF
+mig "$d" 20260103000000_c.sql <<'EOF'
+-- runs after the timed-out file: no other backend of this role may still be running (the sleeping one must be gone)
+do $$ begin if exists (select 1 from pg_stat_activity where usename = 'postgres' and pid <> pg_backend_pid()) then raise exception 'a backend of the timed-out file is still running'; end if; end $$;
+EOF
+OUT="$T/out-slow2.txt"; C3_FILE_TIMEOUT=3 bash "$CHECKS/access.sh" "$d" --policy-dir "$(pol slow2 '{"mode":"enforce","schemas":["public"],"twice_from":"20260102"}')" >"$OUT" 2>&1; RC=$?
+[ "$RC" -eq 1 ] && ok "a pass-2 timeout (the file sleeps only on its second apply): exit 1" || bad "pass-2 timeout: exit $RC"
+has "pass-2 timeout is a rule 9 line and the server backend was ended" "$OUT" 'rule 9: .*20260102000000_b\.sql does not apply a second time: timed out after 3s.*the server backend running it was ended'
+hasnt "the next file does not meet the timed-out backend" "$OUT" 'still running'
+hasnt "no traceback (pass 2)" "$OUT" 'Traceback'
 d=$(mkrepo ordered); mig "$d" 20260101000000_a.sql <<'EOF'
 create table public.a (id int primary key); alter table public.a enable row level security; revoke all on public.a from anon;
 create policy p on public.a for select to authenticated using (auth.uid() is not null);

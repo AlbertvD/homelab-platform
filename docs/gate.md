@@ -361,7 +361,7 @@ counts; text scans cannot see them.
   fails at pass 1 with the real error (learning-indonesian is not in the first release for this reason). The contrib
   extensions that ship with the build are available (`btree_gist`, `unaccent`, `pgcrypto`, ...).
 - **Rules.** In the exposed schemas (`storage` is added for 4 and 5):
-  1. RLS is enabled on every table (FORCE RLS is not required).
+  1. RLS is enabled on every table (FORCE RLS is not required), and on `storage.buckets` and `storage.objects`.
   2. Every RLS table has at least one policy.
   3. No grant to `anon` or PUBLIC on a table, view, sequence, column or function. PUBLIC `EXECUTE` counts (Postgres
      gives it by default; `REVOKE ... FROM PUBLIC` is the fix). Functions that `return trigger` are exempt.
@@ -369,7 +369,10 @@ counts; text scans cannot see them.
      `storage`; no storage bucket with `public = true`.
   5. No policy `USING (true)` or `WITH CHECK (true)`, also not `TO authenticated`.
   6. Every `SECURITY DEFINER` function sets `search_path` (`''` or a list) and is not executable by PUBLIC or `anon`
-     (a trigger function is exempt from the execute part).
+     (a trigger function is exempt from the execute part). The functions the stand-in creates in `auth` and `storage`
+     (`auth.uid()`, `storage.foldername()` and the others) must end as the stand-in made them: definition, owner,
+     `SECURITY DEFINER` flag and settings are compared before and after the migrations (`pg_get_functiondef`); a change
+     or a drop is a rule 6 finding, key `auth.uid()#stand-in`. New functions and triggers there stay allowed.
   7. Every view uses `security_invoker`.
   8. An INSERT, UPDATE or DELETE grant to `authenticated` on an RLS table needs a permissive policy for that command
      that reaches `authenticated`; otherwise the write is refused silently (the T24 lesson).
@@ -398,7 +401,7 @@ counts; text scans cannot see them.
   3. The rules' catalog queries run with `search_path=pg_catalog`, so a migration cannot create `public.unnest()` or
      `public.has_table_privilege()` and blind a rule.
 
-  Each file has 300 s; a file that outlives it is a rule 9 line, not a crash. No repo script and no package install runs.
+  Each file has 300 s; a file that outlives it is a rule 9 line, not a crash, and the server backend running it is terminated (and waited for) before the next file runs. No repo script and no package install runs.
 - **What it does not prove.** What a policy *expression* does (the attack tests do that); anything changed by hand in the
   live database; objects that exist only live; materialized views (rule 7 is about views only); defaults that live may have gained since the 2026-12-19 `pg_default_acl`
   read.
