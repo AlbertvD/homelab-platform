@@ -90,6 +90,17 @@ before_sem=$(srow); before_git=$(awk -F'\t' '$1=="git"' "$TSV"); before_lock=$(c
 CHECKS_TOOLS_FILE="$UT/checks/tools.tsv" UPDATE_TOOLS_CURL="$UT/curl" UPDATE_TOOLS_TEST_CMD=true bash "$CHECKS/update-tools.sh" gitleaks 9.9.9 >/dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && ok "bumping gitleaks works with the new rows present" || bad "bump gitleaks (rc=$rc)"
 [ "$(awk -F'\t' '$1=="semgrep" && $3=="pypi-linux-x64"' "$UT/checks/tools.tsv")" = "$before_sem" ] && [ "$(awk -F'\t' '$1=="git"' "$UT/checks/tools.tsv")" = "$before_git" ] && [ "$(cat "$UT/checks/semgrep-requirements.txt")" = "$before_lock" ] && ok "bumping gitleaks leaves the semgrep row, the git row and the lock byte-identical" || bad "a gitleaks bump changed the semgrep or git row"
+# supabase bump: release asset names supabase_<v>_linux_amd64.tar.gz / _darwin_arm64.tar.gz, checksum file checksums.txt
+H5=$(printf 'e%.0s' $(seq 64)); H6=$(printf 'f%.0s' $(seq 64)); H7=$(printf '7%.0s' $(seq 64))
+printf '%s  supabase_9.9.9_linux_amd64.tar.gz\n%s  supabase_9.9.9_darwin_arm64.tar.gz\n%s  supabase_9.9.9_linux_arm64.tar.gz\n' "$H5" "$H6" "$H7" > "$UT/srv/github.com_supabase_cli_releases_download_v9.9.9_checksums.txt"
+cp "$UT/checks/tools.tsv" "$UT/checks/tools.before-sb"
+CHECKS_TOOLS_FILE="$UT/checks/tools.tsv" UPDATE_TOOLS_CURL="$UT/curl" UPDATE_TOOLS_TEST_CMD=true bash "$CHECKS/update-tools.sh" supabase 9.9.9 >/dev/null 2>&1; rc=$?
+[ $rc -eq 0 ] && ok "bumping supabase works" || bad "bump supabase (rc=$rc)"
+[ "$(awk -F'\t' '$1=="supabase" && $3=="linux-x64" {print $2, $4, $5, $6}' "$UT/checks/tools.tsv")" = "9.9.9 https://github.com/supabase/cli/releases/download/v9.9.9/supabase_9.9.9_linux_amd64.tar.gz $H5 supabase" ] && [ "$(awk -F'\t' '$1=="supabase" && $3=="darwin-arm64" {print $2, $4, $5, $6}' "$UT/checks/tools.tsv")" = "9.9.9 https://github.com/supabase/cli/releases/download/v9.9.9/supabase_9.9.9_darwin_arm64.tar.gz $H6 supabase" ] && ok "the supabase rows carry the new version, asset url, checksum and inner path" || bad "supabase rows after the bump are wrong"
+[ "$(grep -v '^supabase'"$TAB" "$UT/checks/tools.tsv")" = "$(grep -v '^supabase'"$TAB" "$UT/checks/tools.before-sb")" ] && ok "bumping supabase leaves every other row and comment byte-identical" || bad "a supabase bump changed another row"
+cp "$UT/checks/tools.before-sb" "$UT/checks/tools.tsv"
+CHECKS_TOOLS_FILE="$UT/checks/tools.tsv" UPDATE_TOOLS_CURL="$UT/curl" UPDATE_TOOLS_TEST_CMD=true bash "$CHECKS/update-tools.sh" supabase 8.8.8 >/dev/null 2>&1; rc=$?
+{ [ $rc -eq 2 ] && cmp -s "$UT/checks/tools.tsv" "$UT/checks/tools.before-sb"; } && ok "a supabase bump with no checksum file fails (2) and changes nothing" || bad "supabase bump without checksums (rc=$rc)"
 # semgrep bump: PyPI JSON by pattern, regenerate the lock through uv, keep the other rows
 WH="semgrep-9.9.9-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_35_x86_64.whl"
 S3=$(printf '3%.0s' $(seq 64)); S4=$(printf '4%.0s' $(seq 64))
