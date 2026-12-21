@@ -26,14 +26,26 @@ else
   eval_warn "No blocked-ips.txt found — skipping IP check"
 fi
 
+# NAME=placeholder for every variable the file references without a default, so
+# `${X:?}` does not fail a valid file. `${X:-d}` keeps its default: a placeholder
+# can be invalid where the default is valid (a port). PATH and HOME stay: docker
+# needs its own.
+compose_placeholders() {
+  grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*(:?-)?|\$[A-Za-z_][A-Za-z0-9_]*' "$1" \
+    | grep -vE '^\$\{.*-$' | sed 's/[${:?]//g' | grep -vxE 'PATH|HOME' \
+    | sort -u | sed 's/$/=placeholder/'
+}
+
 while IFS= read -r file; do
   [ -z "$file" ] && continue
   [ -f "$file" ] || continue
   echo "Checking: $file"
 
   if command -v docker &>/dev/null; then
-    if ! docker compose -f "$file" config --quiet 2>/dev/null; then
+    mapfile -t placeholders < <(compose_placeholders "$file")
+    if ! err=$(env "${placeholders[@]}" docker compose -f "$file" config --quiet 2>&1); then
       eval_fail "Syntax error in $file"
+      head -n 5 <<< "$err" | sed 's/^/    /'
     else
       eval_pass "Syntax OK: $file"
     fi

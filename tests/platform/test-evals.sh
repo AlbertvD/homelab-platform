@@ -62,6 +62,31 @@ assert_exit "compose-validate: valid compose passes" 0 "$RC"
 assert_exit "compose-validate: hardcoded IP fails" 1 "$RC"
 
 # ---------------------------------------------------------------------------
+# compose-validate (the real script, in a throwaway directory): referenced variables (T37)
+# ---------------------------------------------------------------------------
+run_compose() {  # $1 = compose file text; sets RC and OUT
+  local d; d="$(mktemp -d "${TMPDIR:-/tmp}/cmp.XXXXXX")"
+  printf '%b' "$1" > "$d/docker-compose.yml"
+  OUT="$(cd "$d" && env -u GITHUB_BASE_REF -u X -u PORT SCAN_ALL=true bash "$PLATFORM_DIR/evals/compose-validate.sh" 2>&1)" && RC=0 || RC=$?
+  rm -rf "$d"
+}
+assert_out() {  # $1 = description, $2 = fixed string expected in OUT
+  local found=0; grep -qF -- "$2" <<<"$OUT" || found=1
+  assert_exit "$1" 0 "$found"
+}
+SVC='services:\n  a:\n    restart: always\n'
+run_compose "$SVC    image: \${X:?}\n"; assert_exit "compose-validate: required variable passes" 0 "$RC"
+assert_out "compose-validate: required variable file was syntax-checked" "Syntax OK"
+run_compose "$SVC    image: nginx\n    ports: [\"\${PORT:-8080}:80\"]\n"; assert_exit "compose-validate: defaulted port keeps its default" 0 "$RC"
+run_compose "$SVC    image: nginx\n    working_dir: \${HOME}\n"; assert_exit "compose-validate: a file referencing HOME passes" 0 "$RC"
+run_compose "$SVC    image: nginx\n"; assert_exit "compose-validate: no variables passes" 0 "$RC"
+assert_out "compose-validate: no-variables file was syntax-checked" "Syntax OK"
+run_compose "$SVC    image: \${X:?}\n    no_such_key: true\n"; assert_exit "compose-validate: real error still fails" 1 "$RC"
+if command -v docker &>/dev/null; then
+  assert_out "compose-validate: compose's own message is shown" "no_such_key"
+fi
+
+# ---------------------------------------------------------------------------
 # destructive-op-check: clean diff should pass
 # ---------------------------------------------------------------------------
 (
