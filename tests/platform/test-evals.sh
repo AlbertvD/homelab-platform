@@ -62,6 +62,78 @@ assert_exit "compose-validate: valid compose passes" 0 "$RC"
 assert_exit "compose-validate: hardcoded IP fails" 1 "$RC"
 
 # ---------------------------------------------------------------------------
+# compose-validate (the real script, in a throwaway directory): referenced variables (T37)
+# ---------------------------------------------------------------------------
+run_compose() {  # $1 = compose file, $2 = .env, $3 = values.txt; sets RC and OUT
+  local d; d="$(mktemp -d "${TMPDIR:-/tmp}/cmp.XXXXXX")"
+  printf '%b' "$1" > "$d/docker-compose.yml"
+  if [ -n "${2:-}" ]; then printf '%b' "$2" > "$d/.env"; fi       # project env file
+  if [ -n "${3:-}" ]; then printf '%b' "$3" > "$d/values.txt"; fi # for env_file:
+  OUT="$(cd "$d" && env -u GITHUB_BASE_REF -u X -u PORT SCAN_ALL=true bash "$PLATFORM_DIR/evals/compose-validate.sh" 2>&1)" && RC=0 || RC=$?
+  rm -rf "$d"
+}
+assert_out() {  # $1 = description, $2 = fixed string expected in OUT
+  local found=0; grep -qF -- "$2" <<<"$OUT" || found=1
+  assert_exit "$1" 0 "$found"
+}
+SVC='services:\n  a:\n    restart: always\n'
+run_compose "$SVC    image: \${X:?}\n"; assert_exit "compose-validate: required variable passes" 0 "$RC"
+assert_out "compose-validate: required variable file was syntax-checked" "Syntax OK"
+run_compose "$SVC    image: nginx\n    ports: [\"\${PORT:-8080}:80\"]\n"; assert_exit "compose-validate: defaulted port keeps its default" 0 "$RC"
+run_compose "$SVC    image: nginx\n    working_dir: \${HOME}\n"; assert_exit "compose-validate: a file referencing HOME passes" 0 "$RC"
+run_compose "$SVC    image: nginx\n"; assert_exit "compose-validate: no variables passes" 0 "$RC"
+assert_out "compose-validate: no-variables file was syntax-checked" "Syntax OK"
+run_compose "$SVC    image: \${X:?}\n    no_such_key: true\n"; assert_exit "compose-validate: real error still fails" 1 "$RC"
+if command -v docker &>/dev/null; then
+  assert_out "compose-validate: compose's own message is shown" "no_such_key"
+fi
+assert_no_out() {  # $1 = description, $2 = fixed string that must not be in OUT
+  local found=0; grep -qF -- "$2" <<<"$OUT" && found=1
+  assert_exit "$1" 0 "$found"
+}
+
+# Valid files that a placeholder alone would break.
+PORTS="$SVC    image: nginx\n    ports: [\"\${PORT:-8080}:80\"]\n"
+BARE="$SVC    image: nginx\n    ports: [\"\${PORT}:80\"]\n"
+run_compose "# set \$PORT to change\n$PORTS"; assert_exit "compose-validate: variable named in a comment passes" 0 "$RC"
+run_compose "$PORTS    command: echo \$\$PORT\n"; assert_exit "compose-validate: escaped \$\$PORT passes" 0 "$RC"
+run_compose "$BARE"; assert_exit "compose-validate: unset bare port passes" 0 "$RC"
+run_compose "$BARE" 'PORT=8080\n'; assert_exit "compose-validate: port from the project env file passes" 0 "$RC"
+
+D=nginx run_compose "$SVC    image: \${D:-}\n"; assert_exit "compose-validate: empty default set in the environment passes" 0 "$RC"
+
+# Values must not reach the output. All values here are made up.
+FAKE='FAKEvalue123'
+run_compose "$SVC    image: nginx\n    no_such_key: true\n" "A=\"$FAKE\n"
+assert_no_out "compose-validate: broken project env file is not printed" "$FAKE"
+assert_out "compose-validate: the compose error is shown instead" "no_such_key"
+FAKE_PW="$FAKE" run_compose "$SVC    image: nginx\n    ports: [\"\${FAKE_PW:-80}:80\"]\n"
+assert_no_out "compose-validate: environment value of a defaulted variable is not printed" "$FAKE"
+FAKE_PW="$FAKE" run_compose "$SVC    image: nginx\n    ports: [\"\${FAKE_PW}:80\"]\n"
+assert_no_out "compose-validate: environment value of a bare variable is not printed" "$FAKE"
+ENVF="$SVC    image: nginx\n    env_file: values.txt\n"
+run_compose "$ENVF" '' "A=\"$FAKE\n"; assert_exit "compose-validate: unclosed quote in env_file fails" 1 "$RC"
+assert_no_out "compose-validate: unclosed quote in env_file is not printed" "$FAKE"
+assert_out "compose-validate: unclosed quote message is withheld" "message withheld"
+run_compose "$ENVF" '' "$FAKE!x/y\n"
+assert_no_out "compose-validate: env_file line without = is not printed" "$FAKE"
+run_compose "$ENVF"
+assert_out "compose-validate: missing env_file is still named" "values.txt not found"
+D="$FAKE" run_compose "$SVC    extends: {file: values.txt, service: web}\n" '' 'services:\n  web:\n    image: nginx\n    volumes: ["${D}/x:/data"]\n'
+assert_exit "compose-validate: extended file with an undefined volume fails" 1 "$RC"
+assert_no_out "compose-validate: value used in an extended file is not printed" "$FAKE"
+
+# The podman shim's banner must not use up the printed lines (stub docker).
+STUB="$(mktemp -d "${TMPDIR:-/tmp}/stub.XXXXXX")"
+printf '#!/bin/sh\necho ">>>> Executing external compose provider x <<<<"\necho\necho the-error\necho "Error: executing x: exit status 15"\nexit 1\n' > "$STUB/docker"
+chmod +x "$STUB/docker"
+PATH="$STUB:$PATH" run_compose "$SVC    image: nginx\n"
+rm -rf "$STUB"
+assert_no_out "compose-validate: podman banner is filtered" "Executing external compose provider"
+assert_out "compose-validate: the line after the banner is shown" "the-error"
+assert_no_out "compose-validate: podman's closing line is filtered" "Error: executing"
+
+# ---------------------------------------------------------------------------
 # destructive-op-check: clean diff should pass
 # ---------------------------------------------------------------------------
 (
