@@ -36,6 +36,28 @@ compose_placeholders() {
     | sort -u | sed 's/$/=placeholder/'
 }
 
+# `env -u NAME` for every variable with a default, so that a value from the
+# caller's environment is neither used nor printed.
+compose_unsets() {
+  grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*:?-' "$1" \
+    | sed 's/[${:-]//g' | grep -vxE 'PATH|HOME' | sort -u | sed 's/^/-u\n/'
+}
+
+# The part of compose's failure output that is safe to print. Errors from an
+# env_file (also one reached through include or extends) quote the file's text,
+# so for those files only the first line is shown, and only in a known form.
+compose_message() {  # $1 = compose file, $2 = output
+  local msg
+  msg="$(sed 's/\x1b\[[0-9;]*m//g' <<< "$2" \
+    | grep -vE 'Executing external compose provider|^time=|^$' || true)"
+  if grep -qE 'env_file|include|extends' "$1"; then
+    msg="$(head -n 1 <<< "$msg")"
+    grep -qE '^(validating |yaml: |service "|env file .* not found)' <<< "$msg" \
+      || msg="message withheld (it may quote an env file)"
+  fi
+  head -n 5 <<< "$msg" | sed 's/^/    /'
+}
+
 while IFS= read -r file; do
   [ -z "$file" ] && continue
   [ -f "$file" ] || continue
@@ -43,11 +65,17 @@ while IFS= read -r file; do
 
   if command -v docker &>/dev/null; then
     mapfile -t placeholders < <(compose_placeholders "$file")
-    if ! err=$(env "${placeholders[@]}" docker compose -f "$file" config --quiet 2>&1); then
-      eval_fail "Syntax error in $file"
-      head -n 5 <<< "$err" | sed 's/^/    /'
-    else
+    mapfile -t unsets < <(compose_unsets "$file")
+    # As written first: a placeholder can break a file that is valid without it.
+    # This output is never printed. The second run's is, so it does not read the
+    # project env file, and it replaces the values of referenced variables.
+    if env "${unsets[@]}" docker compose -f "$file" config --quiet &>/dev/null \
+      || err=$(env "${unsets[@]}" "${placeholders[@]}" \
+        docker compose --env-file /dev/null -f "$file" config --quiet 2>&1); then
       eval_pass "Syntax OK: $file"
+    else
+      eval_fail "Syntax error in $file"
+      compose_message "$file" "$err"
     fi
   elif command -v yq &>/dev/null; then
     if ! yq eval '.' "$file" >/dev/null 2>&1; then
