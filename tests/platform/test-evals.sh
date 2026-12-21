@@ -100,6 +100,8 @@ run_compose "$PORTS    command: echo \$\$PORT\n"; assert_exit "compose-validate:
 run_compose "$BARE"; assert_exit "compose-validate: unset bare port passes" 0 "$RC"
 run_compose "$BARE" 'PORT=8080\n'; assert_exit "compose-validate: port from the project env file passes" 0 "$RC"
 
+D=nginx run_compose "$SVC    image: \${D:-}\n"; assert_exit "compose-validate: empty default set in the environment passes" 0 "$RC"
+
 # Values must not reach the output. All values here are made up.
 FAKE='FAKEvalue123'
 run_compose "$SVC    image: nginx\n    no_such_key: true\n" "A=\"$FAKE\n"
@@ -117,15 +119,19 @@ run_compose "$ENVF" '' "$FAKE!x/y\n"
 assert_no_out "compose-validate: env_file line without = is not printed" "$FAKE"
 run_compose "$ENVF"
 assert_out "compose-validate: missing env_file is still named" "values.txt not found"
+D="$FAKE" run_compose "$SVC    extends: {file: values.txt, service: web}\n" '' 'services:\n  web:\n    image: nginx\n    volumes: ["${D}/x:/data"]\n'
+assert_exit "compose-validate: extended file with an undefined volume fails" 1 "$RC"
+assert_no_out "compose-validate: value used in an extended file is not printed" "$FAKE"
 
 # The podman shim's banner must not use up the printed lines (stub docker).
 STUB="$(mktemp -d "${TMPDIR:-/tmp}/stub.XXXXXX")"
-printf '#!/bin/sh\necho ">>>> Executing external compose provider x <<<<"\necho\necho the-error\nexit 1\n' > "$STUB/docker"
+printf '#!/bin/sh\necho ">>>> Executing external compose provider x <<<<"\necho\necho the-error\necho "Error: executing x: exit status 15"\nexit 1\n' > "$STUB/docker"
 chmod +x "$STUB/docker"
 PATH="$STUB:$PATH" run_compose "$SVC    image: nginx\n"
 rm -rf "$STUB"
 assert_no_out "compose-validate: podman banner is filtered" "Executing external compose provider"
 assert_out "compose-validate: the line after the banner is shown" "the-error"
+assert_no_out "compose-validate: podman's closing line is filtered" "Error: executing"
 
 # ---------------------------------------------------------------------------
 # destructive-op-check: clean diff should pass
