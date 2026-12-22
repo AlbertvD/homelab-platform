@@ -14,7 +14,7 @@ The rules are in [roles.md](roles.md) and apply in full. This page is only the m
 `herdr agent prompt <name or pane> "<message>"`. Start with who you are. Do not block on the answer (`--wait`); the reply arrives as a new turn.
 
 ## Every task, in order
-A small fix outside the risky list (rule 1) goes to one agent and skips steps 1 to 3.
+A small fix outside the risky list (rule 1) goes to one agent and skips steps 1 to 5; steps 6 and 7 still apply (the owner approves the merge).
 
 1. Director checks the facts (rule 4; an unclear goal is asked first), then writes the one page, with what rule 5 lists. For one-task work the page is `briefs/<ID>.md` from `brief.md`; for larger work it is the design.
 2. Staff engineer reads the page first, told the round; for one-task work it reviews the brief against the code in that read. Then the page with its verdict goes to the owner, who says go, smaller or stop (rule 6).

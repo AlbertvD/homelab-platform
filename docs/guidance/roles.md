@@ -25,7 +25,7 @@ Owner-approved 2026-12-14; changes approved 12-15, 12-17, 12-19, 12-22. Mechanic
 ## Reviewer
 - Decides: approve, fix first or to the owner.
 - Delivers: findings with proof; what's unchecked.
-12. **Write findings with proof before talking to the builder.** No code or fixes during the build. Check the whole change against the latest brief. Rerun the checks where they will really run (CI's variables, Linux) as well as on the Mac. Code changed after the review goes back to the reviewer. From round 2 on a task or design, a verdict other than approve (staff engineer: SOUND) is written "to the owner".
+12. **Write findings with proof before talking to the builder.** No code or fixes during the build. Check the whole change against the latest brief. Rerun the checks where they will really run (CI's variables, Linux) as well as on the Mac. Code changed after the review goes back to the reviewer. Rounds are counted separately for a design, a brief and the built change. From round 2 of any of them, a verdict other than approve (staff engineer: SOUND) is written "to the owner".
 ## Process
 13. **Clear the builder and reviewer between tasks**, and before a fresh final review.
 14. **One record per task, one fixed line:** brief versions, review rounds, faults (who found what, and whose), and the cost shown in the builder's and reviewer's panes.

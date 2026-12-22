@@ -11,7 +11,7 @@ Work down in order and check the whole change; a blocking finding does not end t
 ## 1. The brief
 - Is every point of the latest brief version in the change, and nothing else?
 - Is each stated proof reproducible by you, in a scratch folder, from the commit under review?
-- Is the change within the size the owner approved (tasks, new lines, what keeps running: the "Owner's go" line, not the current "Size")? Count it (`git diff --stat <base>..HEAD`).
+- Is the change within the size the owner approved (tasks, new lines, what keeps running: the "Owner's go" line, not the current "Size")? Count it (`git diff --stat <base>..HEAD`). For one task of a larger design, compare the change with its "Task share", and the total so far plus this change with the approved size. Above either one is a finding.
 - Does the change duplicate code or add code nothing uses? Name the file that already does it.
 - A finding on either needs a concrete case: the lines counted, the file duplicated, the search that found no caller.
 
