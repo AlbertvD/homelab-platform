@@ -1,9 +1,10 @@
-# Handoff: how the three roles pass work
+# Handoff: how the roles pass work
 
 The rules are in [roles.md](roles.md) and apply in full. This page is only the mechanics: who talks how, where files go, how a turn ends.
 
 ## Who and where
 - Three agents in Herdr panes, named `director`, `builder`, `reviewer`. The owner talks to the director.
+- The staff engineer is not a pane: the director runs it as a helper (subagent) from `.claude/agents/staff-engineer.md`.
 - One folder per project for the work, called HANDOFF below, outside the code and out of any public repo if it holds private details:
   `briefs/` (director writes), `reports/` (builder), `reviews/` (reviewer), `logs/` (director; one `tasks.md` row per task).
 - Skeletons for each file are in `templates/handoff/`. Code changes happen in one worktree per task: `scripts/worktree.sh new <repo-dir> <task>`.
@@ -12,15 +13,16 @@ The rules are in [roles.md](roles.md) and apply in full. This page is only the m
 `herdr agent prompt <name or pane> "<message>"`. Start with who you are. Do not block on the answer (`--wait`); the reply arrives as a new turn.
 
 ## Every task, in order
-1. Director checks the facts and puts goal and assumptions to the owner (rule 4), then writes `briefs/<ID>.md` from `brief.md`.
-2. Reviewer checks every brief before building; for risky work it also answers the "simpler safe way?" question (rule 6).
-3. Builder reads the protocol, the rules and the brief, builds in the worktree, writes `reports/<ID>.md` from `report.md`.
-4. Reviewer, fresh after `/clear`, gets the brief and the diff only, and writes `reviews/<ID>.md` from `review.md`.
-5. Director answers every flag and finding (rule 8), pushes, opens the PR and merges after the owner's approval. Builder and reviewer do none of these.
-6. Director adds the row to `logs/tasks.md` (`task-log.md`) and removes the worktree with `scripts/worktree.sh remove`.
+1. Director checks the facts and puts goal and assumptions to the owner (rule 4), then writes the design, with what rule 5 lists.
+2. Staff engineer reads the design; the owner says go, smaller or stop (rule 6). A small fix skips steps 2 and 3.
+3. Director writes `briefs/<ID>.md` from `brief.md`. It is reviewed against the code before building: by the reviewer, or for one-task work by the staff engineer in the same read as step 2.
+4. Builder reads the protocol, the rules and the brief, builds in the worktree, writes `reports/<ID>.md` from `report.md`.
+5. Reviewer, fresh after `/clear`, gets the brief and the diff only, and writes `reviews/<ID>.md` from `review.md`.
+6. Director answers every flag and finding (rule 8), pushes, opens the PR and merges after the owner's approval. Builder and reviewer do none of these.
+7. Director adds the row to `logs/tasks.md` (`task-log.md`) and removes the worktree with `scripts/worktree.sh remove`.
 
 ## How a turn ends
-One line: `DONE`, `BLOCKED` or `QUESTION`, then the path of the report or review. A reviewer ends with `approve` or `fix first` and the path.
+One line: `DONE`, `BLOCKED` or `QUESTION`, then the path of the report or review. A reviewer ends with `approve`, `fix first` or `to the owner` and the path; the director takes `to the owner` to the owner before anything else happens.
 
 ## Clearing
 - New task: send `/clear` to builder and reviewer, once they are idle and their file is saved, then the brief.

@@ -11,6 +11,9 @@ Work down in order and check the whole change; a blocking finding does not end t
 ## 1. The brief
 - Is every point of the latest brief version in the change, and nothing else?
 - Is each stated proof reproducible by you, in a scratch folder, from the commit under review?
+- Is the change the size the brief said (tasks, new lines, what keeps running)? Count it (`git diff --stat <base>..HEAD`).
+- Does the change duplicate code or add code nothing uses? Name the file that already does it.
+- A finding on either needs a concrete case: the lines counted, the file duplicated, the search that found no caller.
 
 ## 2. Does the change work?
 - Did the new test fail on the old code and pass on the new?

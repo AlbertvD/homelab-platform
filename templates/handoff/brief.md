@@ -1,8 +1,17 @@
 # <ID>: <one-line title>
 
-Version 1. <Which step of the plan this is.> Risk: <normal | risky>. Every brief is reviewed before building (roles rule 6); risky work (login, access, deleting data, money, secrets, production) also gets the "simpler safe way?" question and a fresh final review.
+Version 1. <Which step of the plan this is.> Risk: <normal | risky>. Every brief is reviewed against the code before building (roles rule 6); risky work (login, access, deleting data, money, secrets, production) also gets a fresh final review.
 
 **Goal.** <What is true afterwards that is not true now, in two or three sentences. Put it to the owner before writing the rest (roles rule 4).>
+
+**Owner's go.** <Date and the owner's words: go or smaller. "Small fix" if none is needed (roles rule 6).>
+**Owner's goal quote.** <Their words.>
+**Size.** <Tasks, new lines, what keeps running. Updated after every review round (roles rule 5).>
+**Simplest version.** <The same three for the least that meets the goal; why not that, if this is more.>
+**Owner decisions touched.** <Which, or "none". Changing one goes to the owner.>
+**Reuse.** <The file to reuse, or why not. One line per part.>
+**Edge cases.** <The ones that matter; each gets a test.>
+**Load.** <The real load, named.>
 
 **Where.** <Worktree path, branch, base commit. Everything outside it stays unchanged. Say what is off limits: push, PR, workflows, live systems, secrets.>
 

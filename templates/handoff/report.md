@@ -5,6 +5,10 @@ Worktree <path>, branch <name>, from <base commit>.
 ## Commits and files
 - <short hash> <what and why>; files: <list>
 
+## Reused / new because
+- <Each part: the file reused, or why it is new. Copied code: why it was not moved to one place.>
+- Lessons: <ids and what each changed, or "none found" with the searches; or "no OpenBrain tool".>
+
 ## Proof
 First failing, then passing, for each brief point:
 
