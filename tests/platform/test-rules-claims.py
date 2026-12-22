@@ -33,7 +33,7 @@ check("each C<n> job id is in decide.py's CHECKS and in run.sh's loop", set(by_i
 
 rules = sorted((ROOT / "templates/rules").glob("*.md"))
 print("== rule files")
-check("the four rule files exist", [r.name for r in rules] == ["app-code.md", "stack.md", "testing.md", "ui.md"], str([r.name for r in rules]))
+check("the five rule files exist", [r.name for r in rules] == ["app-code.md", "lean.md", "stack.md", "testing.md", "ui.md"], str([r.name for r in rules]))
 named = set()
 OVERRIDE = "A rule in `.claude/rules/*.md` outside `platform/` that names a rule of this file replaces that rule for this repo."
 for r in rules:
@@ -49,7 +49,7 @@ for r in rules:
         miss = [l[:60] for l in body if not (re.search(r"[Ee]nforced by C\d", l) or re.search(r"[Nn]ot enforced", l))]
         check(f"{r.name}: every rule line says 'enforced by C<n>' or 'not enforced'", not miss, str(miss))
     fm = re.match(r"---\n(.*?)\n---\n", t, re.S)
-    if r.name == "stack.md": check("stack.md has no paths: (always loaded)", fm is None)
+    if r.name in ("lean.md", "stack.md"): check(f"{r.name} has no paths: (always loaded)", fm is None)
     else:
         paths = yaml.safe_load(fm.group(1))["paths"] if fm else None
         check(f"{r.name}: paths: front matter is a non-empty list", isinstance(paths, list) and paths, str(paths))

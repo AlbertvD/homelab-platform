@@ -271,7 +271,7 @@ These are not closed; the gate says so on every run or here.
 
 ## Rule files: install and C8
 
-The platform's rules for builders (`templates/rules/`: `stack.md` always loaded, `ui.md`, `app-code.md`, `testing.md`
+The platform's rules for builders (`templates/rules/`: `stack.md` and `lean.md` always loaded, `ui.md`, `app-code.md`, `testing.md`
 with `paths:` front matter) are **copied** into an app repo, so every agent can read them and nothing depends on the
 platform at run time. Each rule line says "enforced by C<n> (scope)" or "not enforced".
 
