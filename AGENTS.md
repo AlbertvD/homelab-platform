@@ -8,7 +8,8 @@ This repo is the shared platform: reusable workflows, evals, hooks and the rules
 - Evals fail loudly through `eval_fail` in `evals/lib/common.sh`.
 
 ## Where things are
-- Rules: `docs/guidance/roles.md`; mechanics: `docs/guidance/handoff.md`; skeletons: `templates/handoff/`; review checklist: `REVIEW.md`.
+- Roles: director, staff engineer (`.claude/agents/staff-engineer.md`, run as a helper), builder, reviewer. Rules: `docs/guidance/roles.md`; mechanics: `docs/guidance/handoff.md`; skeletons: `templates/handoff/`; review checklist: `REVIEW.md`.
+- Reuse and size rules, always loaded: `templates/rules/lean.md` (`.claude/rules/lean.md` is a link to it).
 - App-repo version of this file: `templates/AGENTS.md`.
 
 ## Keep it public-safe

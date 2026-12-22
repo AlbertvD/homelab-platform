@@ -3,7 +3,8 @@
 Checked against brief version <N> (the latest wins) and the diff <base>..<head> in <worktree>.
 I read: <files>. I did not read: <the builder's report, earlier reviews>.
 
-## Verdict: <approve | fix first>
+## Verdict: <approve | fix first | to the owner>
+<From round 2 (the director names it), anything but approve is "to the owner" (roles rule 12).>
 
 ## Findings
 | # | Severity | Where (file:line) | Finding and proof |
@@ -23,4 +24,4 @@ Severity: blocking = wrong or unsafe as built; major = a stated brief point not 
 ## What I could not check
 - <Needs a live system, a secret, a real run.>
 
-<approve | fix first>: <this file's path>
+<approve | fix first | to the owner>: <this file's path>
