@@ -5,6 +5,7 @@ The rules are in [roles.md](roles.md) and apply in full. This page is only the m
 ## Who and where
 - Three agents in Herdr panes, named `director`, `builder`, `reviewer`. The owner talks to the director.
 - The staff engineer is not a pane: the director runs it as a helper (subagent) from `.claude/agents/staff-engineer.md`.
+- That role file is found only by sessions in homelab-platform; the installer does not copy it.
 - One folder per project for the work, called HANDOFF below, outside the code and out of any public repo if it holds private details:
   `briefs/` (director writes), `reports/` (builder), `reviews/` (reviewer), `logs/` (director; one `tasks.md` row per task).
 - Skeletons for each file are in `templates/handoff/`. Code changes happen in one worktree per task: `scripts/worktree.sh new <repo-dir> <task>`.
@@ -13,8 +14,8 @@ The rules are in [roles.md](roles.md) and apply in full. This page is only the m
 `herdr agent prompt <name or pane> "<message>"`. Start with who you are. Do not block on the answer (`--wait`); the reply arrives as a new turn.
 
 ## Every task, in order
-1. Director checks the facts and puts goal and assumptions to the owner (rule 4), then writes the design, with what rule 5 lists.
-2. Staff engineer reads the design; the owner says go, smaller or stop (rule 6). A small fix skips steps 2 and 3.
+1. Director checks the facts (rule 4; an unclear goal is asked first), then writes the one-page design, with what rule 5 lists.
+2. Staff engineer reads the design first; then the page with its verdict goes to the owner, who says go, smaller or stop (rule 6). A small fix skips steps 2 and 3.
 3. Director writes `briefs/<ID>.md` from `brief.md`. It is reviewed against the code before building: by the reviewer, or for one-task work by the staff engineer in the same read as step 2.
 4. Builder reads the protocol, the rules and the brief, builds in the worktree, writes `reports/<ID>.md` from `report.md`.
 5. Reviewer, fresh after `/clear`, gets the brief and the diff only, and writes `reviews/<ID>.md` from `review.md`.
