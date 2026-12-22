@@ -4,7 +4,7 @@ Checked against brief version <N> (the latest wins) and the diff <base>..<head> 
 I read: <files>. I did not read: <the builder's report, earlier reviews>.
 
 ## Verdict: <approve | fix first | to the owner>
-<A second "fix first" on one task or design is "to the owner" (roles rule 12).>
+<From round 2 (the director names it), anything but approve is "to the owner" (roles rule 12).>
 
 ## Findings
 | # | Severity | Where (file:line) | Finding and proof |

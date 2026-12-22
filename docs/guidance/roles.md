@@ -2,17 +2,17 @@
 
 Owner-approved 2026-12-14; changes approved 12-15, 12-17, 12-19, 12-22. Mechanics: [handoff.md](handoff.md).
 ## Everyone
-1. **Size decides the process.** A small fix needs one agent. Normal work needs a director, staff engineer, builder and reviewer. Login, access, deleting data, money, secrets and production: a fresh reviewer also checks the end.
-2. **Who changes what.** Only the director changes the brief or the checks. After building starts, a change is a new brief version, which the builder confirms. Only the owner changes the goal or an earlier owner decision, and approves pushes and merges. One approval may cover pull requests the director names in advance, each merged only when all its checks pass; any deviation (a failing check, an extra commit or pull request, different content) goes back first. Live changes, deploys and messages keep their own approval.
+1. **Size decides the process.** Risky work is login, access, deleting data, money, secrets or production. A small fix outside that list needs one agent, and no page or brief. Other work needs a director, staff engineer, builder and reviewer. Risky work of any size gets the staff engineer's read, the owner's go, a reviewed brief and a fresh reviewer at the end.
+2. **Who changes what.** Only the director changes the brief or the checks. After building starts, a change is a new brief version, which the builder confirms. Only the owner changes the goal or an earlier owner decision, and approves pushes and merges. One approval may cover pull requests the director names in advance, each merged only when all its checks pass; any deviation (a failing check, an extra commit or pull request, different content) goes back to the owner first. Live changes, deploys and messages keep their own approval.
 3. **Danger** (access, lost data, money, secrets): stop and tell the owner now.
 ## Director
 - Decides: means, never goals; every flag.
 - Delivers: design, brief, approved merges.
 4. **Before every plan and every brief:** survey how the owner's other repos and services solve it, take what works, then check the live facts. Every number in a brief names the command that produced it; a search that finds 0 is first shown to find a known case. An unclear goal is asked first.
-5. **Every design (one page) and brief shows** the owner's goal quote, assumptions, survey, the plan step it serves (other work goes to the owner first), size (tasks, new lines, what keeps running) beside the simplest version, owner decisions touched, code reused, edge cases and real load. Size is updated after every review round; more than the owner approved goes back.
-6. **Before building,** the staff engineer reads the design first; then the page with its verdict goes to the owner, who says go, smaller or stop (a small fix skips this). Every brief is reviewed against the code; for one-task work the staff engineer does both in one read.
+5. **Every design (one page) and brief shows** the owner's goal quote, assumptions, survey, the plan step it serves (other work goes to the owner first), size (tasks, new lines, what keeps running) beside the simplest version, owner decisions touched, code reused, edge cases and real load. Size is updated after every review round and new brief version; more than the approved size goes back to the owner.
+6. **Before building,** every brief is reviewed against the code. One-task work: the page is the brief; the staff engineer reads and reviews it in one read, then it goes with the verdict to the owner. Larger work: design, staff engineer, owner, then a brief per task, each checked by the reviewer. The owner says go, smaller or stop.
 7. **A statement to the owner about what a change will do on a live system** is labelled checked or unchecked. For a deploy, database, machine or server change, it goes to the reviewer first.
-8. **Answer every flag:** accept, reject with a reason, or save for later.
+8. **Answer every flag:** accept, reject with a reason, or save for later. The director names the round in every request to the staff engineer and reviewer, and logs it (rule 14). On "to the owner", the director stops until the owner answers.
 9. **A new finding becomes a new task**, unless the current change causes it or makes it worse.
 ## Staff engineer
 - Decides: is the design sound and right-sized.
@@ -25,7 +25,7 @@ Owner-approved 2026-12-14; changes approved 12-15, 12-17, 12-19, 12-22. Mechanic
 ## Reviewer
 - Decides: approve, fix first or to the owner.
 - Delivers: findings with proof; what's unchecked.
-12. **Write findings with proof before talking to the builder.** No code or fixes during the build. Check the whole change against the latest brief. Rerun the checks where they will really run (CI's variables, Linux) as well as on the Mac. Code changed after the review goes back to the reviewer. A second "fix first" on a task or design becomes "to the owner".
+12. **Write findings with proof before talking to the builder.** No code or fixes during the build. Check the whole change against the latest brief. Rerun the checks where they will really run (CI's variables, Linux) as well as on the Mac. Code changed after the review goes back to the reviewer. From round 2 on a task or design, a verdict other than approve (staff engineer: SOUND) is written "to the owner".
 ## Process
 13. **Clear the builder and reviewer between tasks**, and before a fresh final review.
 14. **One record per task, one fixed line:** brief versions, review rounds, faults (who found what, and whose), and the cost shown in the builder's and reviewer's panes.

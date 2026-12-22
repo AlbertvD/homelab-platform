@@ -2,7 +2,7 @@
 
 This file is a platform rule file. In a consuming repo it is a copy: do not edit it there (when `checks.rules` is enforce, C8 fails on any change). A rule in `.claude/rules/*.md` outside `platform/` that names a rule of this file replaces that rule for this repo.
 
-It applies to every design, build and review. The gate judges none of the rules below.
+It applies to every design, build and review.
 
 ## Lessons first
 - Before designing, building or reviewing, search OpenBrain for lessons at least twice: once filtered by stack, once in plain words. Not enforced.

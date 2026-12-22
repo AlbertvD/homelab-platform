@@ -16,11 +16,11 @@ Nothing merges or deploys unless the platform workflows pass on the exact commit
 
 ## Roles
 - **Director:** checks the facts, sets the goal with the owner, writes the design and brief, decides on every flag, and is the only one who pushes or merges, after the owner approves.
-- **Staff engineer:** first read of every design: sound, and the right size. The director runs it as a helper (`.claude/agents/staff-engineer.md` in the platform repo); the owner then says go, smaller or stop.
+- **Staff engineer:** first read of every design: sound, and the right size. The director runs it as a helper (`.claude/agents/staff-engineer.md` in the platform repo); the owner then says go, smaller or stop. To use it, a director starts the session in homelab-platform.
 - **Builder:** writes the failing test first, builds only what the brief says, reports in `reports/`.
 - **Reviewer:** checks the whole change against the brief and `REVIEW.md`, with proof, and writes `approve`, `fix first` or `to the owner`.
 
-A small fix needs one agent. Every brief is reviewed against the code before building. Risky work (access, secrets, deleting data, money, production) also gets a fresh final reviewer.
+A small fix outside the risky list (login, access, deleting data, money, secrets, production) needs one agent and no brief. Every brief is reviewed against the code before building. Risky work of any size gets the staff engineer's read, the owner's go and a fresh final reviewer.
 
 ## Worktrees
 One per task, outside the repo: `scripts/worktree.sh new <repo-dir> <task>`, run from the platform repo at the pinned commit. Never edit, stash, reset or switch branches in the main checkout.

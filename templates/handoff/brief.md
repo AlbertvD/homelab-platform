@@ -1,12 +1,11 @@
 # <ID>: <one-line title>
 
-Version 1. <Which step of the plan this is.> Risk: <normal | risky>. Every brief is reviewed against the code before building (roles rule 6); risky work (login, access, deleting data, money, secrets, production) also gets a fresh final review.
+Version 1. <Which step of the plan this is.> Risk: <normal | risky, as roles rule 1 lists it>. Every brief is reviewed against the code before building (roles rule 6).
 
-**Goal.** <What is true afterwards that is not true now, in two or three sentences. It is on the one page the owner answers with go, smaller or stop (roles rules 5 and 6); an unclear goal is asked first.>
+**Goal.** <The owner's words, quoted. Then what is true afterwards that is not true now, in two or three sentences. It is on the one page the owner answers with go, smaller or stop (roles rules 5 and 6); an unclear goal is asked first.>
 
-**Owner's go.** <Date and the owner's words: go or smaller. "Small fix" if none is needed (roles rule 6).>
-**Owner's goal quote.** <Their words.>
-**Size.** <Tasks, new lines, what keeps running. Updated after every review round (roles rule 5).>
+**Owner's go.** <Date, the owner's words, and the approved size: tasks, new lines, what keeps running. Never changed afterwards, except by a new go from the owner.>
+**Size.** <Tasks, new lines, what keeps running. The current one: updated after every review round and new brief version; above the approved size it goes back to the owner (roles rule 5).>
 **Simplest version.** <The same three for the least that meets the goal; why not that, if this is more.>
 **Owner decisions touched.** <Which, or "none". Changing one goes to the owner.>
 **Reuse.** <The file to reuse, or why not. One line per part.>

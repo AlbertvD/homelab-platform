@@ -66,5 +66,9 @@ for r, words in {"ui.md": ["role set through a variable", "regex literal"], "app
     tt = (ROOT / "templates/rules" / r).read_text()
     check(f"{r}: names the limits the final review asked for ({', '.join(words)})", all(w in tt for w in words))
 check("AGENTS.md template points non-Claude agents at .claude/rules/platform/ (stack.md always, others by paths:)", ".claude/rules/platform/stack.md" in ag and "paths:" in ag)
+link = ROOT / ".claude/rules/lean.md"
+check(".claude/rules/lean.md is a link to the template", link.is_symlink() and link.is_file() and link.resolve() == ROOT / "templates/rules/lean.md")
+role = yaml.safe_load((ROOT / ".claude/agents/staff-engineer.md").read_text().split("---\n")[1])
+check("the staff engineer lists both OpenBrain search tools", {"mcp__openbrain__search_deployment_lessons", "mcp__openbrain__match_deployment_lessons"} <= {t.strip() for t in role["tools"].split(",")}, role["tools"])
 print(f"\nrules-claims: {PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
