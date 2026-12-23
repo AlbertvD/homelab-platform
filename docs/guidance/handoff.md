@@ -22,7 +22,7 @@ A small fix outside the risky list (rule 1) goes to one agent and skips steps 1 
 4. Builder reads the protocol, the rules and the brief, builds in the worktree, writes `reports/<ID>.md` from `report.md`.
 5. Reviewer, fresh after `/clear`, gets the brief, the diff and the round number only, and writes `reviews/<ID>.md` from `review.md`.
 6. Director answers every flag and finding (rule 8), pushes, opens the PR and merges after the owner's approval. Builder and reviewer do none of these.
-7. Director adds the row to `logs/tasks.md` (`task-log.md`) and removes the worktree with `scripts/worktree.sh remove`.
+7. Director adds the row to `logs/tasks.md` (`task-log.md`) and removes the worktree with `scripts/worktree.sh remove`. The task's line in the log ends with `proven with <item>` or `live, not proven`, and is updated when the item is seen.
 
 ## How a turn ends
 One line: `DONE`, `BLOCKED` or `QUESTION`, then the path of the report or review. A reviewer ends with `approve`, `fix first` or `to the owner` and the path; the director takes `to the owner` to the owner before anything else happens.

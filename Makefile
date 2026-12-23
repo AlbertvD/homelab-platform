@@ -12,6 +12,7 @@ eval-destructive: ## Check for destructive operations in diffs
 	@bash evals/destructive-op-check.sh
 
 test-platform: ## Run self-tests for eval scripts and workflows
+	@k=$$(df -Pk "$${TMPDIR:-/tmp}" 2>/dev/null | awk 'NR==2 {print $$4}'); [ "$${k:-0}" -ge 2097152 ] || { echo "test-platform: needs 2 GB free in $${TMPDIR:-/tmp}, found $${k:-unknown} KB free. Run: TMPDIR=<folder on disk> make test-platform" >&2; exit 1; }
 	@bash tests/platform/test-evals.sh
 	@python3 tests/platform/check-workflow-versions.py
 	@bash tests/platform/test-semgrep-scan.sh

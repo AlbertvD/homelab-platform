@@ -23,7 +23,7 @@ Version 1. <Which step of the plan this is.> Risk: <normal | risky, as roles rul
 
 ## Proof
 - <Each check shown failing on the old version and passing on the new: the command, and what it must print.>
-- <What only a real run after merge can prove, listed so nobody assumes it.>
+- <The one real item that will be followed from start to end after go-live, and what shows the NEW version handled it; or "nothing goes live". What only that can prove is listed here, so nobody assumes it.>
 
 Report in <path>. Commit author <name and address>, small commits.
 
