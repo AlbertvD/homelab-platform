@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This repo is the shared platform: reusable workflows, evals, hooks and the rules for working with them. Other repos pin a release of it, so a change here reaches all of them.
+This repo is the shared platform: reusable workflows, evals and the rules for working with them. Other repos pin a release of it, so a change here reaches all of them.
 
 ## Test it
 - `make test-platform` runs every self-test: evals against fixtures, workflow version pins, the semgrep scan, the worktree script. Run it before every commit.
@@ -16,4 +16,4 @@ This repo is the shared platform: reusable workflows, evals, hooks and the rules
 This repo is public. Names of private apps, internal addresses, people and open security problems stay out of code, comments and commit messages.
 
 ## Work
-One worktree per task: `scripts/worktree.sh new <repo-dir> <task>`. Consuming repos use the `v1` tag, so move it only after the change is merged and reviewed.
+One worktree per task: `scripts/worktree.sh new <repo-dir> <task>`. Consuming repos pin a commit, so a change reaches them when they raise the pin.

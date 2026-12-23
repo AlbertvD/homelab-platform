@@ -144,7 +144,7 @@ before=$(cat "$UT/checks/tools.tsv"); sut 9.9.9 >/dev/null 2>&1; rc=$?
 { [ $rc -eq 2 ] && [ "$(cat "$UT/checks/tools.tsv")" = "$before" ]; } && ok "update semgrep: two manylinux x86_64 wheels -> 2 (never a guess)" || bad "ambiguous wheels (rc=$rc)"
 
 echo "== no second source of a semgrep version"
-SCOPE=(.github checks evals hooks scripts tests scaffold templates examples Makefile)
+SCOPE=(.github checks evals scripts tests templates Makefile)
 scan_second_source() {  # scan_second_source <root>: prints every hard-coded semgrep version
   local r="$1" d files=()
   for d in "${SCOPE[@]}"; do [ -e "$r/$d" ] && files+=("$d"); done

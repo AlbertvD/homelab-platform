@@ -49,9 +49,7 @@ STATUS_FUNCTION = re.compile(r"(success|always|failure|cancelled)\(", re.IGNOREC
 GOOD_SHA = "0123456789abcdef0123456789abcdef01234567"
 
 # (file, rule): reason. Printed on every run.
-EXCEPTIONS = {
-    ("openbrain.yml", "b"): "no repo calls this workflow; it still checks out main",
-}
+EXCEPTIONS = {}
 
 
 def squash(value):
