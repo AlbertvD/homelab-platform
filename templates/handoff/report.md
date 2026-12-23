@@ -16,6 +16,8 @@ First failing, then passing, for each brief point:
 |---|---|---|
 | <what is checked> | `<command>`: <output that failed> | `<same command>`: <output that passed> |
 
+For each safeguard or edge case the brief or its review names: break it, name the test that went red, or write 'no test'.
+
 Name any check that was not shown red first, and why.
 
 ## Not proven
