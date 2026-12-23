@@ -62,6 +62,8 @@ jobs:
           token: ${{ secrets.PLATFORM_TOKEN }}
           persist-credentials: false
       - name: Run destructive operation check
+        env:
+          BASE_SHA: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: bash .platform/evals/destructive-op-check.sh
 
   compose-validate:
