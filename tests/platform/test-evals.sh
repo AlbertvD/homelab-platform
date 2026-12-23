@@ -134,7 +134,7 @@ assert_out "compose-validate: the line after the banner is shown" "the-error"
 assert_no_out "compose-validate: podman's closing line is filtered" "Error: executing"
 
 # ---------------------------------------------------------------------------
-# destructive-op-check (the real script, in a throwaway repo): what it reads (T45), patterns (T27)
+# destructive-op-check (the real script, in a throwaway repo): podman and compose-down patterns (T27)
 # ---------------------------------------------------------------------------
 put() { printf '%b\n' "$2" > "$1"; git add "$1"; git commit -qm c; }
 run_repo() {  # $1 = setup in a fresh repo, then the real script runs there; sets RC and OUT
@@ -144,17 +144,16 @@ run_repo() {  # $1 = setup in a fresh repo, then the real script runs there; set
 }
 run_destructive() { local line="$1"; run_repo 'put i.md i; printf "%s\n" "$line" > x.sh; git add x.sh'; }  # $1 = line to stage
 D='DROP TABLE users;'; T='destructive-op-check:'
-run_repo "put i.md i; put a.sql '$D'"; assert_exit "$T committed drop, nothing staged, fails" 1 "$RC"
-run_repo "put i.md i; b=\$(git rev-parse HEAD); put a.sql '$D'; put b.sql x; export BASE_SHA=\$b"; assert_exit "$T drop in the first of two pushed commits fails" 1 "$RC"
+run_repo "put i.md i; put a.yml '$D'"; assert_exit "$T committed drop, nothing staged, fails" 1 "$RC"
+run_repo "put a.sql x; b=\$(git rev-parse HEAD); put a.sql '$D'; put b.sql x; export BASE_SHA=\$b"; assert_exit "$T drop in the first of two pushed commits fails" 1 "$RC"
 run_repo "put i.md i; put a.sql '$D'; export BASE_SHA=$(printf 'f%.0s' {1..40})"; assert_out "$T unknown BASE_SHA: the parent is used and the drop is named" "SQL table drop"
-run_repo "put i.md i; put a.sql 'drop table users;'"; assert_exit "$T lowercase drop fails" 1 "$RC"
+run_repo "put i.md i; put .gitattributes '*.sql -diff'; export LC_ALL=C.UTF-8; put a.sql 'drop table users; \\xe9'"; assert_exit "$T lowercase drop with a non-UTF-8 byte and a '-diff' attribute fails" 1 "$RC"
 run_repo "put i.md i; put a.sql '-- $D\n  # $D'"; assert_exit "$T comment lines pass" 0 "$RC"
 run_repo "put i.md i; put a.sql '$D -- destructive-ok: old table'"; assert_exit "$T marker with a reason passes" 0 "$RC"
-run_repo "put i.md i; put a.sql '$D -- destructive-ok:'"; assert_exit "$T marker without a reason fails" 1 "$RC"; assert_out "$T the fail message names the marker and the place" "'destructive-ok: <reason>' in a comment on the same line"
+run_repo "put i.md i; put Dockerfile '$D -- destructive-ok:'"; assert_exit "$T marker without a reason fails" 1 "$RC"; assert_out "$T the fail message names the marker and the place" "'destructive-ok: <reason>' in a comment on the same line"
 run_repo "put i.md i; put a.md '$D'"; assert_exit "$T drop in a .md passes" 0 "$RC"; assert_out "$T no listed file type: nothing read" "read 0 files, 0 added lines"
-run_repo "put a.sql x"; assert_out "$T one commit without parent: could not check" "could not check"
-run_repo "put i.md i; put a.sql x; h=\$(git rev-parse HEAD:a.sql); rm -f .git/objects/\${h:0:2}/\${h:2}"; assert_out "$T a git error is not an empty diff" "could not check: git diff failed"
-run_repo "put i.md i; put .gitattributes '*.sql -diff'; put a.sql '$D'"; assert_exit "$T a '-diff' attribute does not hide a drop" 1 "$RC"
+run_repo "put a.sql x"; assert_exit "$T one commit without parent is red" 1 "$RC"; assert_out "$T one commit without parent: could not check" "could not check"
+run_repo "put i.md i; put a.sql x; h=\$(git rev-parse HEAD:a.sql); rm -f .git/objects/\${h:0:2}/\${h:2}"; assert_exit "$T a git error is red" 1 "$RC"; assert_out "$T a git error is not an empty diff" "could not check: git diff failed"
 run_destructive 'rm -rf /var/lib/apt/lists/*'; assert_exit "$T rm below the root passes" 0 "$RC"
 run_destructive 'rm -rf /'; assert_exit "$T rm of the root fails" 1 "$RC"
 run_destructive 'rm -rf /*'; assert_exit "$T rm of everything in the root fails" 1 "$RC"
