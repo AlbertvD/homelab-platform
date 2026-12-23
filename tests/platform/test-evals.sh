@@ -134,91 +134,34 @@ assert_out "compose-validate: the line after the banner is shown" "the-error"
 assert_no_out "compose-validate: podman's closing line is filtered" "Error: executing"
 
 # ---------------------------------------------------------------------------
-# destructive-op-check: clean diff should pass
+# destructive-op-check (the real script, in a throwaway repo): what it reads (T45), patterns (T27)
 # ---------------------------------------------------------------------------
-(
-  cd "$PLATFORM_DIR"
-  # Override git diff to return empty so the script sees no staged changes
-  bash -c '
-    source evals/lib/common.sh
-    # Simulate empty diff — script exits early with pass
-    DIFF=""
-    if [ -z "$DIFF" ]; then
-      eval_pass "No diff to scan"
-      eval_exit
-    fi
-  ' 2>/dev/null
-) && RC=0 || RC=$?
-assert_exit "destructive-op-check: empty diff passes" 0 "$RC"
-
-# destructive-op-check: DROP TABLE should fail
-(
-  cd "$PLATFORM_DIR"
-  bash -c '
-    source evals/lib/common.sh
-    ADDED_LINES="+DROP TABLE users;"
-    check_pattern() {
-      local pattern="$1" reason="$2" matches
-      matches=$(echo "$ADDED_LINES" | grep -n "$pattern" 2>/dev/null || true)
-      if [ -n "$matches" ]; then
-        eval_fail "$reason"
-        echo "  Pattern: $pattern"
-        echo "$matches" | head -3 | sed '"'"'s/^/    /'"'"'
-      fi
-    }
-    check_pattern "DROP TABLE" "SQL table drop — irreversible data loss"
-    eval_exit
-  ' 2>/dev/null
-) && RC=0 || RC=$?
-assert_exit "destructive-op-check: DROP TABLE fails" 1 "$RC"
-
-# destructive-op-check: force push to main should fail
-(
-  cd "$PLATFORM_DIR"
-  bash -c '
-    source evals/lib/common.sh
-    ADDED_LINES="+git push origin main --force"
-    check_pattern() {
-      local pattern="$1" reason="$2" matches
-      matches=$(echo "$ADDED_LINES" | grep -nE "$pattern" 2>/dev/null || true)
-      if [ -n "$matches" ]; then
-        eval_fail "$reason"
-      fi
-    }
-    check_pattern "git push.*(main|master).*--force" "Force push to main/master"
-    eval_exit
-  ' 2>/dev/null
-) && RC=0 || RC=$?
-assert_exit "destructive-op-check: force push to main fails" 1 "$RC"
-
-# destructive-op-check: force push to a tag should pass (not blocked)
-(
-  cd "$PLATFORM_DIR"
-  bash -c '
-    source evals/lib/common.sh
-    ADDED_LINES="+git push origin v1 --force"
-    check_pattern() {
-      local pattern="$1" reason="$2" matches
-      matches=$(echo "$ADDED_LINES" | grep -nE "$pattern" 2>/dev/null || true)
-      if [ -n "$matches" ]; then
-        eval_fail "$reason"
-      fi
-    }
-    check_pattern "git push.*(main|master).*--force" "Force push to main/master"
-    eval_exit
-  ' 2>/dev/null
-) && RC=0 || RC=$?
-assert_exit "destructive-op-check: force push to tag v1 passes" 0 "$RC"
-
-# ---------------------------------------------------------------------------
-# destructive-op-check (the real script, in a throwaway repo): podman and compose-down patterns (T27)
-# ---------------------------------------------------------------------------
-run_destructive() {  # $1 = line to stage; prints nothing, returns the script's exit code
+put() { printf '%b\n' "$2" > "$1"; git add "$1"; git commit -qm c; }
+run_repo() {  # $1 = setup in a fresh repo, then the real script runs there; sets RC and OUT
   local r; r="$(mktemp -d "${TMPDIR:-/tmp}/dop.XXXXXX")"
-  ( cd "$r" && git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init \
-    && printf '%s\n' "$1" > x.sh && git add x.sh && bash "$PLATFORM_DIR/evals/destructive-op-check.sh" >/dev/null 2>&1 ) && RC=0 || RC=$?
+  OUT="$(cd "$r" && unset BASE_SHA && git init -q && git config user.email t@t && git config user.name t && eval "$1" && bash "$PLATFORM_DIR/evals/destructive-op-check.sh" 2>&1)" && RC=0 || RC=$?
   rm -rf "$r"
 }
+run_destructive() { local line="$1"; run_repo 'put i.md i; printf "%s\n" "$line" > x.sh; git add x.sh'; }  # $1 = line to stage
+D='DROP TABLE users;'; T='destructive-op-check:'
+run_repo "put i.md i; put a.sql '$D'"; assert_exit "$T committed drop, nothing staged, fails" 1 "$RC"
+run_repo "put i.md i; b=\$(git rev-parse HEAD); put a.sql '$D'; put b.sql x; export BASE_SHA=\$b"; assert_exit "$T drop in the first of two pushed commits fails" 1 "$RC"
+run_repo "put i.md i; put a.sql '$D'; export BASE_SHA=$(printf 'f%.0s' {1..40})"; assert_out "$T unknown BASE_SHA: the parent is used and the drop is named" "SQL table drop"
+run_repo "put i.md i; put a.sql 'drop table users;'"; assert_exit "$T lowercase drop fails" 1 "$RC"
+run_repo "put i.md i; put a.sql '-- $D\n  # $D'"; assert_exit "$T comment lines pass" 0 "$RC"
+run_repo "put i.md i; put a.sql '$D -- destructive-ok: old table'"; assert_exit "$T marker with a reason passes" 0 "$RC"
+run_repo "put i.md i; put a.sql '$D -- destructive-ok:'"; assert_exit "$T marker without a reason fails" 1 "$RC"; assert_out "$T the fail message names the marker and the place" "'destructive-ok: <reason>' in a comment on the same line"
+run_repo "put i.md i; put a.md '$D'"; assert_exit "$T drop in a .md passes" 0 "$RC"; assert_out "$T no listed file type: nothing read" "read 0 files, 0 added lines"
+run_repo "put a.sql x"; assert_out "$T one commit without parent: could not check" "could not check"
+run_repo "put i.md i; put a.sql x; h=\$(git rev-parse HEAD:a.sql); rm -f .git/objects/\${h:0:2}/\${h:2}"; assert_out "$T a git error is not an empty diff" "could not check: git diff failed"
+run_repo "put i.md i; put .gitattributes '*.sql -diff'; put a.sql '$D'"; assert_exit "$T a '-diff' attribute does not hide a drop" 1 "$RC"
+run_destructive 'rm -rf /var/lib/apt/lists/*'; assert_exit "$T rm below the root passes" 0 "$RC"
+run_destructive 'rm -rf /'; assert_exit "$T rm of the root fails" 1 "$RC"
+run_destructive 'rm -rf /*'; assert_exit "$T rm of everything in the root fails" 1 "$RC"
+run_destructive "$(printf 'delete from t where id = 1;\n%.0s' {1..5000})"; assert_exit "$T 5,000 harmless delete lines pass" 0 "$RC"
+run_repo "put i.md i; printf '$D\n%.0s' {1..20000} > a.sql; git add a.sql"; assert_exit "$T 20,000 drops fail" 1 "$RC"; assert_out "$T 20,000 drops still say why" "same line"
+run_destructive 'git push origin main --force'; assert_exit "$T force push to main fails" 1 "$RC"
+run_destructive 'git push origin v1 --force'; assert_exit "$T force push to tag v1 passes" 0 "$RC"
 run_destructive 'podman system prune -a -f'; assert_exit "destructive-op-check (real script): podman system prune -a fails" 1 "$RC"
 run_destructive 'podman system prune -f'; assert_exit "destructive-op-check (real script): near-miss 'podman system prune -f' passes" 0 "$RC"
 run_destructive 'podman system reset -f'; assert_exit "destructive-op-check (real script): podman system reset fails" 1 "$RC"
