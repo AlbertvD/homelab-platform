@@ -1,6 +1,6 @@
 # Homelab Platform
 
-**Goal:** Build a shared tooling repository (`homelab-platform`) that provides safety evals, reusable CI workflows, Claude Code hooks, automated testing, project scaffolding, and OpenBrain-powered institutional memory.
+**Goal:** Build a shared tooling repository (`homelab-platform`) that provides safety evals and reusable CI workflows.
 
 ## PLATFORM_TOKEN Onboarding
 
@@ -29,49 +29,21 @@ Every 90 days (or after rotation reminder), generate a new PAT:
 ## Evals
 - `compose-validate.sh`: Syntax check and standard patterns for Docker Compose.
 - `destructive-op-check.sh`: Scan diffs for dangerous patterns.
-- `rls-check.sh`: Verify RLS policies on new/existing tables via OpenBrain.
 
 ## Using Reusable Workflows
 
-In your consuming project's `.github/workflows/ci.yml`, reference platform workflows with `@v1` tag:
+In your consuming project's `.github/workflows/ci.yml`, reference platform workflows by full commit SHA:
 
 ```yaml
 jobs:
   safety:
-    uses: AlbertvD/homelab-platform/.github/workflows/safety.yml@v1
+    uses: AlbertvD/homelab-platform/.github/workflows/safety.yml@<full commit SHA> # vN
     with:
       run_compose_validate: true
     secrets: inherit
-
-  test:
-    needs: safety
-    uses: AlbertvD/homelab-platform/.github/workflows/test.yml@v1
-    with:
-      run_unit: true
-      run_api: true
-    secrets: inherit
-
-  build:
-    needs: test
-    if: github.ref == 'refs/heads/main'
-    uses: AlbertvD/homelab-platform/.github/workflows/build-push.yml@v1
-    with:
-      context: .
-      dockerfile: ./Dockerfile
-      image_name: my-service
-      registry: ghcr.io/albertvd/homelab-configs
-      required_build_args: "MY_BUILD_VAR"
-      build_args: |
-        MY_BUILD_VAR=${{ secrets.MY_BUILD_VAR }}
-    secrets: inherit
 ```
 
-**Always use `@v1` tag**, never `@main` or `@latest`. This ensures consuming repos get stable, tested workflows.
-
-## OpenBrain Integration
-- `lesson-check.sh`: Surface past failures/guardrails during pre-commit/CI.
-- `lesson-capture.sh`: Automatically record CI failures to OpenBrain.
-- `db-health-check.sh`: Post-deploy probe for database health metrics.
+**Always pin a full commit SHA** (`@<full commit SHA> # vN`), never `@main` or `@latest`. This ensures consuming repos get stable, tested workflows.
 
 ## Adding New Evals
 
@@ -99,16 +71,3 @@ To add a new eval script:
    ```bash
    bash evals/my-new-eval.sh
    ```
-
-4. **Integrate into pre-commit hook** (if applicable):
-   - Edit `hooks/pre-commit` to call your eval
-   - Document when it should run (pre-commit, CI-only, post-deploy, etc.)
-
-5. **Update consuming projects**:
-   - Run `hooks/install.sh --evals` in each consuming repo
-   - Verify new eval runs: `bash evals/my-new-eval.sh`
-
-6. **Tag and release**:
-   - Commit your changes
-   - Tag: `git tag v1 -f && git push --tags -f`
-   - Consuming projects using `@v1` will pick up the new eval automatically

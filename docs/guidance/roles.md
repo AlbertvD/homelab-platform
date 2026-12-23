@@ -13,7 +13,7 @@ Owner-approved 2026-12-14; changes approved 12-15, 12-17, 12-19, 12-22. Mechanic
 6. **Before building,** every brief is reviewed against the code. One-task work: the page is the brief; the staff engineer reads and reviews it in one read, then it goes with the verdict to the owner. Larger work: design, staff engineer, owner, then a brief per task, each checked by the reviewer. The owner says go, smaller or stop.
 7. **A statement to the owner about what a change will do on a live system** is labelled checked or unchecked. For a deploy, database, machine or server change, it goes to the reviewer first.
 8. **Answer every flag:** accept, reject with a reason, or save for later. The director names the round in every request to the staff engineer and reviewer, and logs it (rule 14). On "to the owner", the director stops until the owner answers.
-9. **A new finding becomes a new task**, unless the current change causes it or makes it worse.
+9. **A new finding becomes a new task**, unless the current change causes it or makes it worse. A new check needs a real mistake it would have caught, named on the page with its size.
 ## Staff engineer
 - Decides: is the design sound and right-sized.
 - Delivers: a plain-English verdict.
