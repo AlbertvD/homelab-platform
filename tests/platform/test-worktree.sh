@@ -120,5 +120,13 @@ case "$OUT" in *"not on a branch"*) ok "remove: says why (detached)";; *) bad "r
 [ -f "$WT/det/lost.txt" ] && ok "remove: detached folder kept with its commit" || bad "remove: detached work deleted"
 [ -d "$REPO/.git" ] && ok "remove: main checkout untouched" || bad "remove: main checkout damaged"
 
+# Makefile: test-platform stops when temp space is short. bash and python3 are stubs, so the suite itself does not run.
+mkdir "$WORK/bin"; printf '#!/bin/sh\nexit 0\n' | tee "$WORK/bin/bash" > "$WORK/bin/python3"
+printf '#!/bin/sh\nprintf "h\\nd 9 9 %%s\\n" "$DF"\n' > "$WORK/bin/df"; chmod +x "$WORK/bin/"*
+for c in "2097152:0" "2097151:2" ":2" "junk:2"; do
+  RC=0; DF="${c%:*}" PATH="$WORK/bin:$PATH" make -C "$PLATFORM_DIR" test-platform >/dev/null 2>&1 || RC=$?
+  check "test-platform with '${c%:*}' KB free" "${c#*:}" "$RC"
+done
+
 echo; echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]
