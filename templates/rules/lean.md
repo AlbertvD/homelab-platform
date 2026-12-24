@@ -19,3 +19,8 @@ It applies to every design, build and review.
 - Input checks at boundaries, data safety, security, accessibility, and anything that was asked for. Not enforced as a whole (`stack.md` lists what the gate refuses).
 - Each edge case the brief names has a test. Not enforced.
 - A deliberate shortcut carries a comment with its limit and when to revisit it. Not enforced.
+
+## When you finish
+- Stop what you started and delete what you made for the task: servers, containers, test databases, background commands, scratch files, and the worktree once its branch is merged. You do not need to ask. Not enforced.
+- First show that it is yours: this task started or made it. Anything of someone else, anything live, and work that is not committed and pushed stays; ask its owner. Not enforced.
+- On a shared machine run one heavy job at a time (a test suite, a local database, a browser run), and check the free memory first. Not enforced.
