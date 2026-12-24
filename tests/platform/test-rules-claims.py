@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """The words of templates/rules/*.md must agree with the checks (T26 v2 point 6).
 
-Every C<n> a rule file names is a check the gate has (a job named "C<n> ..." in gate.yml, whose id is in decide.py's
-CHECKS and in run.sh's loop), and every check the gate has is named in at least one rule file. Existence of the id
+Every C<n> a rule file names is a check the gate has (a row of the table in checks/gate-run.sh, also in run.sh's loop), and every check the gate has is named in at least one rule file. Existence of the id
 only: what a check does still needs a human (or the check's own tests). Each rule line also has to say
 "enforced by C<n>" or "not enforced" (point 5), and each platform file carries the fixed override sentence (point 7).
 """
@@ -17,19 +16,15 @@ def check(name, cond, detail=""):
     if cond: PASS += 1; print(f"  ok   {name}")
     else: FAIL += 1; print(f"  FAIL {name} {detail}")
 
-gate = yaml.safe_load((ROOT / ".github/workflows/gate.yml").read_text())["jobs"]
-by_id = {}
-for job, j in gate.items():
-    m = re.match(r"C(\d+) ", j.get("name", ""))
-    if m: by_id["C" + m.group(1)] = job
-decide = re.search(r"CHECKS = \[(.*?)\]", (ROOT / "checks/decide.py").read_text()).group(1)
-decide_ids = set(re.findall(r'"(\w+)"', decide))
+sys.path.insert(0, str(ROOT / "tests" / "platform" / "lib"))
+from gate_table import gate_table
+by_id = {num: c for num, c, _ in gate_table(ROOT)}
 runsh = (ROOT / "checks/run.sh").read_text()
 runsh_ids = set(re.search(r"for c in ([a-z ]+); do", runsh).group(1).split())
 
 print("== the gate's check ids")
-check("gate.yml names checks C1, C2, C3, C5, C6, C7 and C8", set(by_id) == {"C1", "C2", "C3", "C5", "C6", "C7", "C8"}, str(sorted(by_id)))
-check("each C<n> job id is in decide.py's CHECKS and in run.sh's loop", set(by_id.values()) == decide_ids == runsh_ids, f"{set(by_id.values())} {decide_ids} {runsh_ids}")
+check("the gate names checks C1, C2, C3, C5, C6, C7 and C8", set(by_id) == {"C1", "C2", "C3", "C5", "C6", "C7", "C8"}, str(sorted(by_id)))
+check("each C<n> check is in run.sh's loop", set(by_id.values()) == runsh_ids, f"{set(by_id.values())} {runsh_ids}")
 
 rules = sorted((ROOT / "templates/rules").glob("*.md"))
 print("== rule files")

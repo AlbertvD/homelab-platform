@@ -3,7 +3,7 @@
 
   validate-config.py <repo-dir>                  print run.<check>=true|false and effective settings
   validate-config.py <repo-dir> --check NAME --json   print that check's settings as JSON
-  validate-config.py <repo-dir> --github-output  print run_<check>=true|false (secrets, destructive, build, controls, dberrors, rules, access) (the config job appends this to GITHUB_OUTPUT)
+  validate-config.py <repo-dir> --github-output  print run_<check>=true|false (secrets, destructive, build, controls, dberrors, rules, access) (gate-run.sh reads this)
   validate-config.py <repo-dir> --all-json       print {"checks": effective settings per check, "summary_paths": [...]} (the run summary)
   validate-config.py <repo-dir> --block [--policy-sha SHA]   a short markdown "already enforced by the gate" block
 <repo-dir> is the POLICY dir (the default branch's copy), never the checked-out branch.
