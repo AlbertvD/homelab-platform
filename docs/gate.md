@@ -49,8 +49,8 @@ jobs:
 
 **A manual start** is accepted only on the default branch, and only when the run's commit is the branch's newest one.
 "Newest" means at the moment a job checks out: if the branch moves during the run, a job that starts later is red, so
-start the run again. The gate cannot see a move after its jobs: an image job that can be started by hand must check
-for itself, just before it publishes, that its commit is still the tip of the default branch.
+start a new one. "Re-run" on an old manual start keeps its old commit and is refused too. The gate cannot see a move
+after its jobs: an image job that can be started by hand must check for itself, just before it publishes, that its commit is still the tip of the default branch.
 
 **Start with the policy, then the workflow.** The gate reads the policy from the default branch (see "Which policy
 applies"), so a pull request that adds `platform.config.json` is judged by a base that has none and cannot go green.
@@ -99,7 +99,8 @@ side, never from the branch under test (`checks/policy.sh`):
 | anything else (another branch, a PR into another base, `pull_request_target`, a schedule, a manual start elsewhere) | none: the run is refused, exit 2 |
 | a local run (`checks/run.sh`) | the tip of the default branch |
 
-A manual start must also have the checked-out commit, `GITHUB_SHA` and `origin/<default>` equal. Each job reads the
+In CI the checked-out commit must be the run's (`GITHUB_SHA`) on every event. A manual start checks out the default
+branch by name, and that commit, `GITHUB_SHA` and `origin/<default>` must be equal. Each job reads the
 policy once, from the same commit. A check that the policy turns off prints `<check>: off by policy`. The others run
 with `--must-run`, so a check that finds itself off is exit 2, never a quiet skip.
 

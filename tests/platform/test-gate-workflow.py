@@ -74,6 +74,9 @@ check("two checkouts, with persist-credentials: false", len(checkouts) == 2 and 
 app_co, plat_co = [s.get("with", {}) for s in checkouts] if len(checkouts) == 2 else ({}, {})
 check("the caller is checked out at app with full history (V8-1, V8-4)", not app_co.get("repository") and app_co.get("path") == "app" and app_co.get("fetch-depth") == 0)
 check("the platform is checked out at platform, at job.workflow_sha, with no token (V8-1)", plat_co.get("repository") == "AlbertvD/homelab-platform" and plat_co.get("path") == "platform" and sq(plat_co.get("ref")) == "${{job.workflow_sha}}" and "token" not in plat_co)
+# a manual start must get the branch's real tip: with a commit, checkout would move origin/<default> back to the run's own
+TIP_REF = "${{ github.event_name == 'workflow_dispatch' && format('refs/heads/{0}', github.event.repository.default_branch) || '' }}"
+check("the caller's ref: the default branch on a manual start, else the run's own commit", app_co.get("ref") == TIP_REF, str(app_co.get("ref")))
 name = lambda i: steps[i].get("name", "").lower()
 first_co = next(i for i, s in enumerate(steps) if s in checkouts)
 check("the runner refusal is the first step (V8-11)", "runner" in name(0) and "run" in steps[0])
@@ -81,6 +84,7 @@ pre = next((i for i, s in enumerate(steps) if "preflight" in name(i)), 99)
 check("the tool preflight comes before any checkout", 0 < pre < first_co)
 last = steps[-1]
 check("the last step runs gate-run.sh for the matrix group, with the event file", last.get("run", "").strip() == 'bash platform/checks/gate-run.sh "$GROUP" app --event-file "$GITHUB_EVENT_PATH"' and sq(last.get("env", {}).get("GROUP")) == "${{matrix.group}}", str(last))
+check("the last step has only name, env and run, and no defaults: or env: sits above it (nothing can swallow its exit code)", set(last) == {"name", "env", "run"} and not {"defaults", "env"} & (set(wf) | set(job)), str(sorted(last)))
 check("no other step runs a platform script or repo code", not any(re.search(r"platform/|\bapp/|\bbun\b|\bnode\b|\bnpm\b|\bmake\b", r) for r in runs[:-1]))
 
 print("== runner refusal (item 4, V8-11): the workflow's own step, run as bash")

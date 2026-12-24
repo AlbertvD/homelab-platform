@@ -65,7 +65,17 @@ git_ "$g" checkout -q feature
 refused "manual start with another commit checked out" workflow_dispatch "$T/ev-dispatch.json" "${M[@]}"
 git_ "$g" checkout -q main; git_ "$g" commit -q --allow-empty -m newer; git_ "$g" push -q origin main; git_ "$g" checkout -q "$main_tip"
 refused "manual start on a commit that is no longer the default branch's tip" workflow_dispatch "$T/ev-dispatch.json" "${M[@]}"
+# what gate.yml's checkout leaves when main has moved since the run's commit: HEAD and origin/main at the tip, GITHUB_SHA older
+git_ "$g" checkout -q main
+refused "manual start whose GITHUB_SHA is older than the checked-out tip (main moved, or a re-run)" workflow_dispatch "$T/ev-dispatch.json" "${M[@]}"
 git_ "$g" update-ref refs/remotes/origin/main "$main_tip"; git_ "$g" checkout -q feature
+# in CI the checked-out commit must be the run's commit, on every event (HEAD is feat_tip here)
+for e in "push push-main" "pull_request pr-main"; do read -r ev f <<<"$e"
+  got=$(env GITHUB_ACTIONS=true GITHUB_EVENT_NAME=$ev GITHUB_SHA=$feat_tip bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-$f.json" 2>/dev/null | awk '{print $1}')
+  [ -n "$got" ] && ok "CI $ev with the run's commit checked out -> a policy" || bad "CI $ev with the right commit got nothing"
+  refused "CI $ev with another commit checked out than the run's" $ev "$T/ev-$f.json" GITHUB_ACTIONS=true GITHUB_SHA=$main_tip
+  refused "CI $ev with no GITHUB_SHA" $ev "$T/ev-$f.json" GITHUB_ACTIONS=true
+done
 chk_sha "local run (no event) -> default branch tip from origin/HEAD" "$main_tip" "$g"
 run_expect "event without repository.default_branch -> 2" 2 "default branch" bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-nodefault.json"
 d=$(mkrepo p-noorigin); cfg "$d" "$CFG_ALL"; commit "$d"

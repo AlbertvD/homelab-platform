@@ -13,7 +13,8 @@
 #   local run (no --event-file)                    -> the default branch's tip (origin/<default>)
 # With --event-file every other event is refused (exit 2): another branch or base, pull_request_target, a schedule.
 # A manual start must have GITHUB_EVENT_NAME=workflow_dispatch and GITHUB_REF=refs/heads/<default>, and the checked-out
-# commit, GITHUB_SHA and origin/<default> must be one commit (the tip when this job checked out).
+# commit, GITHUB_SHA and origin/<default> must be one commit (the tip when this job checked out: gate.yml's ref).
+# In CI the checked-out commit must be GITHUB_SHA on every event: the checks judge the files of this run.
 # The default branch comes from the event's repository.default_branch in CI and from origin/HEAD locally.
 # --policy-ref <ref> overrides everything, locally only (refused when GITHUB_ACTIONS=true).
 # Only the three policy paths are extracted (git archive); a path missing at that commit is absent.
@@ -110,6 +111,9 @@ print("\x1f".join(["OK", kind, s(repo.get("default_branch")), s(e.get("ref")), s
       WHY="manual start on $DEFAULT: its tip"
     fi
   fi
+fi
+if $IN_CI && [ "$(git_ rev-parse --verify -q "HEAD^{commit}")" != "${GITHUB_SHA:-}" ]; then
+  check_stop "the gate does not run on other files than the run's: the checked-out commit is not GITHUB_SHA"
 fi
 hex40 "$SHA" && git_ cat-file -e "$SHA^{commit}" 2>/dev/null || check_stop "policy commit $SHA is not in this repo"
 

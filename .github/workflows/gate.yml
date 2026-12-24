@@ -6,9 +6,8 @@
 # One job, run three times (small, dberrors, build: the table in checks/gate-run.sh). Each is green only when every
 # check of its group that the policy turns on ran and passed, so the caller's `needs:` covers all of them.
 #
-# Policy comes from the default branch (checks/policy.sh), never from the branch under test: on a push to it the
-# pushed commit, on a pull request into it the base commit, on a manual start on it its tip. Every other event is
-# refused. A branch cannot switch a check off, add an old case or an allowlist entry for itself.
+# Policy comes from the default branch, never from the branch under test (checks/policy.sh says which events the gate
+# accepts and which commit each obeys). A branch cannot switch a check off, add an old case or an allowlist entry for itself.
 #
 # Rules this file keeps (tests/platform/test-gate-workflow.py checks them):
 #   - `${{ }}` is never written inside a `run:`; every value goes through `env:`.
@@ -98,6 +97,9 @@ jobs:
           git --version
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          # A manual start takes the branch by name, so policy.sh sees a moved tip. With the run's commit, checkout would
+          # move origin/<default> back to it. Empty (push, pull request) means the run's own commit.
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/heads/{0}', github.event.repository.default_branch) || '' }}
           path: app
           fetch-depth: 0
           persist-credentials: false

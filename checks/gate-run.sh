@@ -2,9 +2,8 @@
 # What each job of the gate runs: one group of checks, under one policy.
 #
 # Usage: checks/gate-run.sh <small|dberrors|build> <app-dir> --event-file <event.json>
-# policy.sh decides whether the event is one the gate runs on and which commit's policy applies; the policy is read
-# and validated once. The small group first writes the top of the run summary (summary.py). Each check of the group
-# then prints '<check>: off by policy', or runs with --must-run between '::stop-commands::<random token>' and the line
+# The event and its policy are policy.sh's; the policy is read and validated once. The small group first writes the top of the run summary
+# (summary.py). Each check of the group then prints '<check>: off by policy', or runs with --must-run between '::stop-commands::<random token>' and the line
 # that resumes commands, so text from the branch (file names, matched lines) cannot make the runner act on a '::'
 # command. A failed check does not stop the next one. A table of results ends the run, also in the summary.
 # Exit 0: every check of the group that is on ran and passed. 1: a violation. 2: could not check (2 wins over 1).
@@ -29,18 +28,10 @@ token() { python3 -I -c 'import secrets; print(secrets.token_hex(16))' || check_
 
 main() {
   local usage="usage: gate-run.sh <small|dberrors|build> <app-dir> --event-file <json>"
-  local group="${1:-}" app="" event="" checks pol psha pdir valid c rc r t table="" worst=0 expected=0 passed=0
-  [ $# -gt 0 ] && shift
+  local group="${1:-}" app="${2:-}" event="${4:-}" checks pol psha pdir valid c rc r t table="" worst=0 expected=0 passed=0
+  [ $# -eq 4 ] && [ "$3" = --event-file ] && [ -d "$app" ] && [ -n "$event" ] || check_stop "$usage"
   checks=$(awk -v g="$group" '$3==g {print $2}' <<<"$CHECKS_TABLE")
   [ -n "$checks" ] || check_stop "$usage (group '$group' is not one of them)"
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --event-file) [ $# -ge 2 ] || check_stop "--event-file needs a file"; event="$2"; shift 2 ;;
-      --*) check_stop "unknown option: $1" ;;
-      *) [ -z "$app" ] || check_stop "unexpected argument: $1"; app="$1"; shift ;;
-    esac
-  done
-  [ -n "$app" ] && [ -d "$app" ] && [ -n "$event" ] || check_stop "$usage"
 
   pol=$(bash "$CHECKS_DIR/policy.sh" "$app" --event-file "$event") || exit 2
   read -r psha pdir <<<"$pol"
