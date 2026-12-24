@@ -19,3 +19,8 @@ It applies to every design, build and review.
 - Input checks at boundaries, data safety, security, accessibility, and anything that was asked for. Not enforced as a whole (`stack.md` lists what the gate refuses).
 - Each edge case the brief names has a test. Not enforced.
 - A deliberate shortcut carries a comment with its limit and when to revisit it. Not enforced.
+
+## When you finish
+- Stop what this task started and delete what it made: servers, containers, test databases, background commands, scratch files. The worktree goes once its branch is merged, with `scripts/worktree.sh remove` (the director does this, if there is one); look for ignored files first. You do not need to ask. Not enforced.
+- First show that it is yours. Started is not made: checkouts of one repo can share a local database, so check that its data is newer than your task. Anything of someone else, anything live, and anything stored nowhere else (not pushed, or a file a report points to) stays; ask the owner. Not enforced.
+- On a shared machine run one heavy job at a time (a test suite, a local database, a browser run), and check the free memory first. Not enforced.

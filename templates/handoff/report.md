@@ -23,6 +23,9 @@ Name any check that was not shown red first, and why.
 ## Not proven
 - <What needs a real run, a live system or a person.>
 
+## Left behind
+- <What still runs or was kept: what, where, why, and who removes it when; or "nothing".>
+
 ## What the brief had wrong
 - <Facts that did not hold, missing sections, unclear wording.>
 
