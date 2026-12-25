@@ -88,7 +88,7 @@ while IFS= read -r file; do
       eval_pass "YAML syntax OK: $file"
     fi
   else
-    eval_warn "Neither docker nor yq available — skipping syntax check for $file"
+    eval_fail "could not check: neither docker nor yq available for $file"
   fi
 
   for ip in "${BLOCKED_IPS[@]}"; do

@@ -40,7 +40,8 @@ get_changed_files() {
   if [ -n "${GITHUB_BASE_REF:-}" ]; then
     base="origin/${GITHUB_BASE_REF}"
   fi
-  git diff --name-only --diff-filter=ACMR "$base"
+  # quotePath=false: a quoted non-ASCII path would not match the caller's file pattern
+  git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$base"
 }
 
 EVAL_FAILED=0

@@ -3,7 +3,7 @@
 in throwaway repos, one case per way the job can be green or red. The pinned gitleaks is downloaded once.
 `run_job` stands in for GitHub: which steps run follows the `if:` lines asserted under "shape".
 Needs PyYAML."""
-import os, re, secrets, string, subprocess, sys, tempfile
+import os, re, secrets, shutil, string, subprocess, sys, tempfile
 from pathlib import Path
 
 try: import yaml
@@ -47,6 +47,8 @@ if ids == ["own", "app", "platform", *CHECKS, "result"]:
 check("no ${{ inside any run:", not [s["run"] for s in steps if "${{" in s.get("run", "")])
 ci = (WORKFLOWS / "platform-ci.yml").read_text()
 check("gitleaks.yml is gone and platform CI scans with checks/secrets.sh", not (WORKFLOWS / "gitleaks.yml").exists() and "gitleaks.yml" not in ci and "bash checks/secrets.sh ." in ci and "fetch-depth: 0" in ci)
+scan = [s for s in yaml.safe_load(ci)["jobs"]["self-tests"]["steps"] if s.get("name") == "Secret scan"]
+check("platform CI's secret scan also runs after red tests", len(scan) == 1 and sq(scan[0].get("if")) == "${{!cancelled()}}")
 if FAIL:
     print(f"\nsafety-workflow: {PASS} passed, {FAIL} failed"); sys.exit(1)
 
@@ -73,12 +75,13 @@ def result(outcomes, compose):
     rc, _ = bash(step["run"], tmp, {**BASE_ENV, **env, "GITHUB_STEP_SUMMARY": str(summary)})
     return rc, summary.read_text()
 
-def run_job(repo, event, before="", base_ref="main", compose=True):
+def run_job(repo, event, before="", base_ref="main", compose=True, path=None):
     outcomes, out = {}, {}
     for i in CHECKS:
         if i == "compose" and not compose: outcomes[i] = "skipped"; continue
         env = {**BASE_ENV, "RUNNER_TEMP": str(tmp / "runner"), **step_env(by_id[i], event, before, compose)}
         if event == "pull_request": env["GITHUB_BASE_REF"] = base_ref
+        if path: env["PATH"] = f"{path}:{env['PATH']}"
         rc, out[i] = bash(by_id[i]["run"], repo, env)
         outcomes[i] = "success" if rc == 0 else "failure"
     rc, summary = result(outcomes, compose)
@@ -87,7 +90,7 @@ def run_job(repo, event, before="", base_ref="main", compose=True):
 def git(repo, *args):
     return subprocess.run(["git", "-C", str(repo), *args], env=BASE_ENV, capture_output=True, text=True, check=True).stdout.strip()
 def put(repo, name, content):
-    (repo / name).write_text(content + "\n"); git(repo, "add", name); git(repo, "commit", "-qm", name)
+    (repo / name).parent.mkdir(exist_ok=True); (repo / name).write_text(content + "\n"); git(repo, "add", name); git(repo, "commit", "-qm", name)
     return git(repo, "rev-parse", "HEAD")
 def new_repo():
     repo = Path(tempfile.mkdtemp(dir=tmp))
@@ -139,6 +142,23 @@ for check_id in CHECKS:
 rc, summary = result({**good, "compose": "skipped"}, False)
 check("result: compose skipped and not asked is green", rc == 0, summary)
 
+print("== secrets: git dies under gitleaks, which then exits 0")
+def bad_git(when, how):
+    """A folder for PATH with a `git` that does `how` when its arguments match the case pattern `when`."""
+    d = Path(tempfile.mkdtemp(dir=tmp))
+    (d / "git").write_text(f'#!/bin/bash\ncase " $* " in {when}) {how};; esac\nexec {shutil.which("git")} "$@"\n'); (d / "git").chmod(0o755)
+    return d
+LOG, ITS_LOG = '*" log "*', '*" -C "*" log "*'   # gitleaks starts `git -C <repo> log`
+leak = pull_request([SECRET])
+for name, when, how in [("kills itself on log", LOG, "kill -9 $$"), ("exits 128 silently on log", LOG, "exit 128"),
+                        ("gitleaks' own git is killed", ITS_LOG, "kill -9 $$"), ("gitleaks' own git exits 128 silently", ITS_LOG, "exit 128")]:
+    expect(name, run_job(leak, "pull_request", compose=False, path=bad_git(when, how)), ["secrets"])
+expect("only the count's git fails, on a clean PR", run_job(pull_request([CLEAN]), "pull_request", compose=False, path=bad_git('*" --format=@@@%H "*', "exit 128")), ["secrets"])
+repo = new_repo(); put(repo, *CLEAN)
+expect("schedule: gitleaks' own git is killed", run_job(repo, "schedule", compose=False, path=bad_git(ITS_LOG, "kill -9 $$")), ["secrets"])
+repo = new_repo(); (repo / "bin").write_bytes(b"\0\1"); git(repo, "add", "bin"); git(repo, "commit", "-qm", "binary"); git(repo, "mv", "README.md", "é.md"); git(repo, "commit", "-qm", "rename"); put(repo, "é.txt", "y")
+expect("binary, rename and a non-ASCII name: the counts agree", run_job(repo, "schedule", compose=False))
+
 print("== secrets: what each event scans")
 repo = pull_request([(f"f{n}.txt", str(n)) for n in range(34)] + [SECRET])
 expect("PR of 35 commits, the secret in the last one", run_job(repo, "pull_request"), ["secrets"])
@@ -168,6 +188,9 @@ expect("the repo's .gitleaks.toml is read", run_job(repo, "schedule"))
 print("== compose on a push compares with the push's own base")
 repo = new_repo(); old = git(repo, "rev-parse", "HEAD"); put(repo, *BAD_COMPOSE); put(repo, *CLEAN)
 expect("a broken file in an earlier commit of the push", run_job(repo, "push", before=old), ["compose"])
+expect("a broken file in a folder with a non-ASCII name", run_job(pull_request([("café/" + BAD_COMPOSE[0], BAD_COMPOSE[1])]), "pull_request"), ["compose"])
+repo = new_repo(); old = git(repo, "rev-parse", "HEAD"); put(repo, *DROP); put(repo, *CLEAN)
+expect("push: DROP in an earlier commit", run_job(repo, "push", before=old), ["destructive"])
 
 print(f"\nsafety-workflow: {PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

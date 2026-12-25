@@ -84,19 +84,31 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
+          set -o pipefail
           gitleaks=$(bash .platform/checks/fetch-tool.sh gitleaks "$RUNNER_TEMP/tools")
           range=()
+          log=(--full-history --all --diff-filter=tuxdb)   # what gitleaks reads without a range
+          span=
           if [[ "$EVENT" == pull_request ]]; then
-            range=(--log-opts=HEAD^1..HEAD)
+            span=HEAD^1..HEAD
           elif [[ "$EVENT" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            range=("--log-opts=$BEFORE..HEAD")
+            span="$BEFORE..HEAD"
           fi
+          if [[ -n "$span" ]]; then range=("--log-opts=$span") log=("$span"); fi
           rc=0
           "$gitleaks" git . "${range[@]}" --redact --verbose --no-banner --no-color >"$RUNNER_TEMP/gitleaks.log" 2>&1 || rc=$?
           cat "$RUNNER_TEMP/gitleaks.log"
           # gitleaks exits 0 when git itself fails, after scanning nothing.
           if grep -qE '^[^ ]+ ERR ' "$RUNNER_TEMP/gitleaks.log"; then
             echo "::error::could not check: gitleaks reported an error"
+            exit 2
+          fi
+          # A git that dies without a word leaves no ERR line, so count the commits that add text ourselves.
+          expected=$(git log -p -U0 --format=@@@%H "${log[@]}" | LC_ALL=C awk '/^@@@/ {c=$0} /^\+\+\+ "?b\// {seen[c]=1} END {for (k in seen) n++; print n+0}') ||
+            { echo "::error::could not check: git log failed"; exit 2; }
+          scanned=$(sed -n 's/.* \([0-9][0-9]*\) commits scanned.*/\1/p' "$RUNNER_TEMP/gitleaks.log")
+          if [[ "$rc" == 0 && "$scanned" != "$expected" ]]; then
+            echo "::error::could not check: gitleaks scanned '$scanned' commits, git has $expected with added text"
             exit 2
           fi
           exit "$rc"
