@@ -25,6 +25,7 @@ test-platform: ## Run self-tests for eval scripts and workflows
 	@bash tests/platform/test-gate-local.sh
 	@bash tests/platform/test-gate-ci.sh
 	@python3 tests/platform/test-gate-workflow.py
+	@python3 tests/platform/test-safety-workflow.py
 	@bash tests/platform/test-rules.sh
 	@python3 tests/platform/test-rules-claims.py
 	@bash tests/platform/test-worktree.sh

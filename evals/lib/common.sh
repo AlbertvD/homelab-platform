@@ -30,13 +30,17 @@ eval_header() {
   echo ""
 }
 
-# Get changed files (works in CI with base branch, locally with HEAD)
+# Get changed files: against the PR's base branch, else $1, else BASE_SHA (the push's old tip) if it is a commit
+# here, else HEAD~1. Fails when git cannot compare: an empty list would read as "nothing changed".
 get_changed_files() {
-  local base="${1:-HEAD~1}"
+  local base="${1:-}"
+  if [ -z "$base" ]; then
+    git cat-file -e "${BASE_SHA:-}^{commit}" 2>/dev/null && base="$BASE_SHA" || base="HEAD~1"
+  fi
   if [ -n "${GITHUB_BASE_REF:-}" ]; then
     base="origin/${GITHUB_BASE_REF}"
   fi
-  git diff --name-only --diff-filter=ACMR "$base" 2>/dev/null || true
+  git diff --name-only --diff-filter=ACMR "$base"
 }
 
 EVAL_FAILED=0
