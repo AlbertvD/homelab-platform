@@ -1,18 +1,27 @@
 # The gate
 
 `gate.yml` is a reusable workflow. An app repo calls it at one pinned commit and makes its image job wait for it.
-It runs seven checks and ends in one job, `gate`, that is green only when every check the policy expects ran and
-passed.
+It runs seven checks in three jobs that always run, side by side. A job is green only when every check of its group
+that the policy turns on ran and passed, so `needs:` on the call means all of them.
 
-| Check | Job id | What it does | Time limit |
-|---|---|---|---|
-| C1 secrets | `secrets` | gitleaks over the full history, the platform's rules plus five extra key shapes | 10 min |
-| C2 destructive operations | `destructive` | scans the current content of configured paths for `DROP TABLE`, `rm -rf /`, force pushes and the like | 5 min |
-| C5 typecheck, tests, build | `build` | the lockfile's TypeScript, then the configured commands, with node and bun fetched and verified | 20 min |
-| C6 database errors may not be ignored | `dberrors` | the repo's own TypeScript reads the types of `@supabase/*` and judges every database result: its `error` must be handled (see "C6" below). Own job: pinned node and bun, frozen `--ignore-scripts` install, no repo command | 10 min |
-| C7 controls come from the component library | `controls` | scans the current content of configured paths for hand-built controls (`<button>`, `<input>`, `<select>`, `<textarea>`, a handler or `role="button"` on another lowercase tag, `createElement` of those, any `.jsx`) | 5 min |
-| C3 database access | `access` | the repo's migrations are applied to a throwaway Postgres 15 (a pinned build, started as the job user on a unix socket: no Docker, no sudo) and the **applied end state** is judged from the catalog: RLS, policies, grants to `anon`/PUBLIC, `SECURITY DEFINER`, views, public storage buckets (see "C3" below) | 10 min |
-| C8 rules equal the platform's | `rules` | only for a repo that opts in (`checks.rules`): `.claude/rules/platform/` holds exactly the platform's `templates/rules` at the gate's own commit, as committed files (see "C8" below). Reads git objects only: no repo code, no tool fetch | 5 min |
+| Job | Checks, in order | Time limit for the job |
+|---|---|---|
+| `small` | C1, C2, C7, C8, then C3 (it runs the repo's SQL in a throwaway database); one failed check does not stop the next | 25 min |
+| `dberrors` | C6 alone (it loads the app's own TypeScript) | 10 min |
+| `build` | C5 alone (it runs repo code) | 20 min |
+
+A check that hangs in `small` ends that job at its limit: the checks after it do not run and there is no results table,
+and the job is red.
+
+| Check | Id | What it does |
+|---|---|---|
+| C1 secrets | `secrets` | gitleaks over the full history, the platform's rules plus five extra key shapes |
+| C2 destructive operations | `destructive` | scans the current content of configured paths for `DROP TABLE`, `rm -rf /`, force pushes and the like |
+| C5 typecheck, tests, build | `build` | the lockfile's TypeScript, then the configured commands, with node and bun fetched and verified |
+| C6 database errors may not be ignored | `dberrors` | the repo's own TypeScript reads the types of `@supabase/*` and judges every database result: its `error` must be handled (see "C6" below). Own job: pinned node and bun, frozen `--ignore-scripts` install, no repo command |
+| C7 controls come from the component library | `controls` | scans the current content of configured paths for hand-built controls (`<button>`, `<input>`, `<select>`, `<textarea>`, a handler or `role="button"` on another lowercase tag, `createElement` of those, any `.jsx`) |
+| C3 database access | `access` | the repo's migrations are applied to a throwaway Postgres 15 (a pinned build, started as the job user on a unix socket: no Docker, no sudo) and the **applied end state** is judged from the catalog: RLS, policies, grants to `anon`/PUBLIC, `SECURITY DEFINER`, views, public storage buckets (see "C3" below) |
+| C8 rules equal the platform's | `rules` | only for a repo that opts in (`checks.rules`): `.claude/rules/platform/` holds exactly the platform's `templates/rules` at the gate's own commit, as committed files (see "C8" below). Reads git objects only: no repo code, no tool fetch |
 
 ## Connect an app repo
 
@@ -22,6 +31,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:        # start a release by hand, on main
 
 jobs:
   gate:
@@ -31,11 +41,16 @@ jobs:
 
   image:
     needs: gate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.gate.result == 'success'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.gate.result == 'success'
     runs-on: ci-plain
     steps:
       - run: echo "build and push the image here"
 ```
+
+**A manual start** is accepted only on the default branch, and only when the run's commit is the branch's newest one.
+"Newest" means at the moment a job checks out: if the branch moves during the run, a job that starts later is red, so
+start a new one. "Re-run" on an old manual start keeps its old commit and is refused too. The gate cannot see a move
+after its jobs: an image job that can be started by hand must check for itself, just before it publishes, that its commit is still the tip of the default branch.
 
 **Start with the policy, then the workflow.** The gate reads the policy from the default branch (see "Which policy
 applies"), so a pull request that adds `platform.config.json` is judged by a base that has none and cannot go green.
@@ -46,17 +61,16 @@ request run keeps its old base commit and stays red, only a new push picks up th
 
 Rules for the caller side (they are what makes "only a commit that passed can deploy" true):
 
-- Triggers are `push` and `pull_request` only, never `pull_request_target`: there `policy.sh` takes the base sha and checkout takes the base, so a green run says nothing about the PR's code, and `github.ref` is main.
+- Triggers are `push`, `pull_request` and `workflow_dispatch`. The gate refuses every other event (exit 2), `pull_request_target` and `schedule` among them: with `pull_request_target` the checkout takes the base, so a green run would say nothing about the PR's code. A push trigger is for the default branch only: a push to another ref is refused too.
 - Pin `uses:` to a full commit id, never a branch or a tag you do not control.
 - Do not pass `secrets:` and never `secrets: inherit`. The gate needs no secret; the platform is public.
 - The image job has `needs: gate`. Its `if:` is either absent or contains `needs.gate.result == 'success'`. Never
   `always()`, `!failure()` or `!cancelled()` on their own: a skipped gate would then let the image build.
 - The image job is in the same workflow as the `gate` call. No `workflow_run` hand-over, and no `paths-ignore` on the
   push trigger (a push that skips the workflow skips the gate).
-- `needs: gate` means the whole called workflow: its ten jobs (`resolve-platform`, `config`, `secrets`,
-  `destructive`, `build`, `controls`, `dberrors`, `rules`, `access`, `gate`). If any of them fails, is cancelled or is skipped by an error, the caller job is not
-  `success`.
-- Deploy on push to the default branch only. A pull request runs the gate and builds nothing.
+- `needs: gate` means the whole called workflow: all three jobs. If one fails, is cancelled or is skipped by an
+  error, the caller job is not `success`.
+- Deploy from the default branch only, on a push or a manual start. A pull request runs the gate and builds nothing.
 
 ### Runner
 
@@ -81,16 +95,18 @@ side, never from the branch under test (`checks/policy.sh`):
 |---|---|
 | push to the default branch | the pushed commit |
 | pull request into the default branch | the PR's base commit |
-| anything else (feature-branch push, PR into another base, dispatch, schedule) | the tip of the default branch |
+| manual start on the default branch at its newest commit | that commit |
+| anything else (another branch, a PR into another base, `pull_request_target`, a schedule, a manual start elsewhere) | none: the run is refused, exit 2 |
+| a local run (`checks/run.sh`) | the tip of the default branch |
 
-The `config` job decides which checks run and records the policy commit; every check job re-reads the policy with
-`--expect <that commit>` and stops with exit 2 if the default branch moved in between. A check job is started only when
-the config job said `true`, and runs with `--must-run`, so a policy that says `off` in a job that should run is exit 2,
-never a quiet skip.
+In CI the checked-out commit must be the run's (`GITHUB_SHA`) on every event. A manual start checks out the default
+branch by name, and that commit, `GITHUB_SHA` and `origin/<default>` must be equal. Each job reads the
+policy once, from the same commit. A check that the policy turns off prints `<check>: off by policy`. The others run
+with `--must-run`, so a check that finds itself off is exit 2, never a quiet skip.
 
 **A merged `off`, old case or allowlist entry applies from that push on the default branch (the pushed commit is the
 policy).** The guards are the red pull-request run and the top-of-summary rows below, which are printed again on the
-push run.
+push run. A manual start has nothing to compare with, so its summary lists no changed files.
 
 ### `platform.config.json`
 
@@ -163,21 +179,21 @@ push run.
 
 ## What each result means
 
-`gate` job (its summary shows the decision table):
+Each job ends with a table of its checks (`passed`, `VIOLATION`, `COULD NOT CHECK`, `off by policy`), in the log and in
+the run summary.
 
-| Result | Meaning |
+| Job result | Meaning |
 |---|---|
-| green, "all N expected checks ran and passed" | every check the policy turns on ran and passed |
-| green with "0 checks" warning | the policy switched every check off, with reasons; nothing was checked |
-| red | at least one expected check failed, was cancelled, timed out, was skipped or is missing, or the config is invalid |
-| skipped | `resolve-platform` failed (the workflow's own commit could not be resolved); the caller's job is red |
+| green | every check of its group that the policy turns on ran and passed |
+| green with a "0 checks ran" warning (`small` only) | the policy switched all seven checks off, with reasons; nothing was checked |
+| red | a check failed, could not run or did not finish, the job was cancelled or timed out, the config is invalid, or the event or runner label is refused |
 
-Check job exit codes: **0** passed, **1** a violation (fix the code), **2** the check could not run (tool, config,
-network, runner image; also a moved policy or a refused runner label). 1 and 2 both block.
+Job exit codes: **0** passed, **1** a violation (fix the code), **2** could not check (tool, config, network, runner
+image, a refused event or runner label). 2 wins over 1, and both block.
 
 ### Top of the run summary
 
-Written by the `config` job, which runs no code from the repository. It shows the policy commit, each check's mode and
+Written by the `small` job before its first check; this step runs no code from the repository. It shows the policy commit, each check's mode and
 reason, C2 paths, C5 commands, the sizes of the old-case lists, and:
 
 - every changed file in the watched list: `package.json`, lockfiles, `bunfig.toml`, `.npmrc`, `tsconfig*.json`,
@@ -264,7 +280,7 @@ These are not closed; the gate says so on every run or here.
   test. `tests` is optional for now (missing: "tests: not configured"); `{"runner": "none", "reason": "..."}`
   opts out explicitly. Other runners: could not check (2).
 - **Runners.** `master-docker` is not a gate runner. The checks need python3, git, curl, tar, awk, sed, grep, mktemp,
-  readlink and sha256sum or shasum on the runner image; the first step of every job fails with exit 2 naming what is
+  readlink and sha256sum or shasum on the runner image; a preflight step in every job fails with exit 2 naming what is
   missing. Git 2.31 or later is needed for local runs of `policy.sh`.
 - **No cache.** The gate uses no `actions/cache`: tools are fetched and verified on every run.
 - **No OpenBrain step.** The gate does not read or write lessons.

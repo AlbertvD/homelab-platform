@@ -3,7 +3,7 @@
 
   summary.py --app <checked-out repo> --policy-dir <policy dir> --event-file <event.json> [--policy-sha <sha>]
 
-Prints markdown on stdout. The caller sends it to $GITHUB_STEP_SUMMARY and nowhere else (checks/gate-summary.sh);
+Prints markdown on stdout. The caller sends it to $GITHUB_STEP_SUMMARY and nowhere else (checks/gate-run.sh);
 it is never printed to the job log, where the runner would read lines such as '::set-output' as commands.
 Everything that comes from the branch (file names, added lines, and, on a push to the default branch, the
 policy text itself) is shown only inside a fenced block whose fence is longer than any backtick run in it,
@@ -166,7 +166,7 @@ def main():
     if not os.path.isdir(app) or not os.path.isdir(pdir): stop("--app and --policy-dir must be directories")
     event = read_event(opt["--event-file"])
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "validate-config.py"), pdir, "--all-json"], capture_output=True, text=True)
-    if r.returncode != 0: stop("the policy config is not valid (the config job reports why)")
+    if r.returncode != 0: stop("the policy config is not valid (checks/validate-config.py says why)")
     cfg = json.loads(r.stdout); checks = cfg["checks"]; extra = cfg["summary_paths"]
     sha = opt.get("--policy-sha", "")
     out = ["## Gate: what this run enforces", ""]

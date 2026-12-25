@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-tests for the local half of the gate (T11b-1): policy.sh, --policy-dir, C1 allowlist and rules,
-# C5 self-rewrite, decide.py, run.sh, update-tools.sh. Real scripts on fixture repos in a temp dir.
+# C5 self-rewrite, run.sh, update-tools.sh. Real scripts on fixture repos in a temp dir.
 # Needs network (pinned tool downloads).
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -33,17 +33,49 @@ event "$T/ev-push-main.json"    "{\"ref\":\"refs/heads/main\",\"before\":\"0\",\
 event "$T/ev-push-feature.json" "{\"ref\":\"refs/heads/feature\",\"before\":\"0\",\"after\":\"$feat_tip\",$dflt}"
 event "$T/ev-pr-main.json"      "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$main_tip\"},\"head\":{\"sha\":\"$feat_tip\"}},$dflt}"
 event "$T/ev-pr-other.json"     "{\"pull_request\":{\"base\":{\"ref\":\"release\",\"sha\":\"$feat_tip\"},\"head\":{\"sha\":\"$feat_tip\"}},$dflt}"
-event "$T/ev-dispatch.json"     "{\"ref\":\"refs/heads/feature\",\"inputs\":{},\"workflow\":\".github/workflows/x.yml\",$dflt}"
+event "$T/ev-dispatch.json"     "{\"ref\":\"refs/heads/main\",\"inputs\":{},\"workflow\":\".github/workflows/x.yml\",$dflt}"
 event "$T/ev-schedule.json"     "{\"schedule\":\"0 3 * * *\",$dflt}"
 event "$T/ev-nodefault.json"    "{\"ref\":\"refs/heads/main\",\"after\":\"$feat_tip\"}"
 psha() { bash "$CHECKS/policy.sh" "$@" 2>/dev/null | awk '{print $1}'; }
 chk_sha() { local name="$1" want="$2"; shift 2; local got; got=$(psha "$@"); [ "$got" = "$want" ] && ok "$name" || bad "$name (want $want, got '${got:-nothing}')"; }
 chk_sha "push to the default branch -> the pushed sha" "$feat_tip" "$g" --event-file "$T/ev-push-main.json"
 chk_sha "PR into the default branch -> base.sha" "$main_tip" "$g" --event-file "$T/ev-pr-main.json"
-chk_sha "push to a feature branch -> default branch tip (not the branch)" "$main_tip" "$g" --event-file "$T/ev-push-feature.json"
-chk_sha "PR into a non-default base -> default branch tip" "$main_tip" "$g" --event-file "$T/ev-pr-other.json"
-chk_sha "workflow_dispatch -> default branch tip" "$main_tip" "$g" --event-file "$T/ev-dispatch.json"
-chk_sha "schedule -> default branch tip" "$main_tip" "$g" --event-file "$T/ev-schedule.json"
+refused() {  # refused <name> <event-name or ""> <event-file> [VAR=value...]
+  local name="$1" ev="$2" f="$3"; shift 3
+  run_expect "$name -> 2" 2 "COULD NOT CHECK: the gate (runs|does not run)" env ${ev:+GITHUB_EVENT_NAME=$ev} "$@" bash "$CHECKS/policy.sh" "$g" --event-file "$f"
+  [ -z "$(env ${ev:+GITHUB_EVENT_NAME=$ev} "$@" bash "$CHECKS/policy.sh" "$g" --event-file "$f" 2>/dev/null)" ] || bad "$name: a policy dir was still printed"; }
+refused "push to a feature branch" push "$T/ev-push-feature.json"
+refused "PR into a non-default base" pull_request "$T/ev-pr-other.json"
+refused "pull_request_target into the default branch" pull_request_target "$T/ev-pr-main.json"
+refused "a schedule" schedule "$T/ev-schedule.json"
+refused "any other event" merge_group "$T/ev-schedule.json"
+refused "a schedule with no event name" "" "$T/ev-schedule.json"
+# a manual start: on the default branch, and the checked-out commit, GITHUB_SHA and the branch's tip are one commit
+git_ "$g" checkout -q main
+M=(GITHUB_REF=refs/heads/main GITHUB_SHA=$main_tip)
+got=$(env GITHUB_EVENT_NAME=workflow_dispatch "${M[@]}" bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-dispatch.json" 2>/dev/null | awk '{print $1}')
+[ "$got" = "$main_tip" ] && ok "manual start on the default branch's tip -> that commit" || bad "manual start on main (got '${got:-nothing}')"
+refused "a schedule on the default branch at its tip, as a real run has it" schedule "$T/ev-schedule.json" "${M[@]}"
+refused "manual start with no event name" "" "$T/ev-dispatch.json" "${M[@]}"
+refused "manual start on a branch" workflow_dispatch "$T/ev-dispatch.json" GITHUB_REF=refs/heads/feature GITHUB_SHA=$main_tip
+refused "manual start on a tag called like the default branch" workflow_dispatch "$T/ev-dispatch.json" GITHUB_REF=refs/tags/main GITHUB_SHA=$main_tip
+refused "manual start with no GITHUB_REF" workflow_dispatch "$T/ev-dispatch.json" GITHUB_SHA=$main_tip
+refused "manual start whose GITHUB_SHA is not the tip" workflow_dispatch "$T/ev-dispatch.json" GITHUB_REF=refs/heads/main GITHUB_SHA=$feat_tip
+git_ "$g" checkout -q feature
+refused "manual start with another commit checked out" workflow_dispatch "$T/ev-dispatch.json" "${M[@]}"
+git_ "$g" checkout -q main; git_ "$g" commit -q --allow-empty -m newer; git_ "$g" push -q origin main; git_ "$g" checkout -q "$main_tip"
+refused "manual start on a commit that is no longer the default branch's tip" workflow_dispatch "$T/ev-dispatch.json" "${M[@]}"
+# what gate.yml's checkout leaves when main has moved since the run's commit: HEAD and origin/main at the tip, GITHUB_SHA older
+git_ "$g" checkout -q main
+refused "manual start whose GITHUB_SHA is older than the checked-out tip (main moved, or a re-run)" workflow_dispatch "$T/ev-dispatch.json" "${M[@]}"
+git_ "$g" update-ref refs/remotes/origin/main "$main_tip"; git_ "$g" checkout -q feature
+# in CI the checked-out commit must be the run's commit, on every event (HEAD is feat_tip here)
+for e in "push push-main" "pull_request pr-main"; do read -r ev f <<<"$e"
+  got=$(env GITHUB_ACTIONS=true GITHUB_EVENT_NAME=$ev GITHUB_SHA=$feat_tip bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-$f.json" 2>/dev/null | awk '{print $1}')
+  [ -n "$got" ] && ok "CI $ev with the run's commit checked out -> a policy" || bad "CI $ev with the right commit got nothing"
+  refused "CI $ev with another commit checked out than the run's" $ev "$T/ev-$f.json" GITHUB_ACTIONS=true GITHUB_SHA=$main_tip
+  refused "CI $ev with no GITHUB_SHA" $ev "$T/ev-$f.json" GITHUB_ACTIONS=true
+done
 chk_sha "local run (no event) -> default branch tip from origin/HEAD" "$main_tip" "$g"
 run_expect "event without repository.default_branch -> 2" 2 "default branch" bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-nodefault.json"
 d=$(mkrepo p-noorigin); cfg "$d" "$CFG_ALL"; commit "$d"
@@ -67,12 +99,9 @@ run_expect "a symlink among the policy files -> 2" 2 "symlink" bash "$CHECKS/pol
 echo "== a branch cannot weaken its own checks (items a, b)"
 g=$(mkgate p3); git_ "$g" checkout -q -b feature; echo "token = $TOKEN" > "$g/leak.txt"; cfg "$g" "$CFG_SECRETS_OFF"; commit "$g" "feature: leak and off"
 feat_tip=$(git_ "$g" rev-parse HEAD)
-event "$T/ev-p3.json" "{\"ref\":\"refs/heads/feature\",\"after\":\"$feat_tip\",$dflt}"
+event "$T/ev-p3.json" "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$(git_ "$g" rev-parse origin/main)\"},\"head\":{\"sha\":\"$feat_tip\"}},$dflt}"
 read -r _ pol < <(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-p3.json" 2>/dev/null)
-run_expect "push to a feature branch whose own config says off: C1 still runs and finds the token -> 1" 1 "secrets found" bash "$CHECKS/secrets.sh" "$g" --policy-dir "$pol"
-event "$T/ev-p3b.json" "{\"pull_request\":{\"base\":{\"ref\":\"release\",\"sha\":\"$feat_tip\"},\"head\":{\"sha\":\"$feat_tip\"}},$dflt}"
-read -r _ pol < <(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-p3b.json" 2>/dev/null)
-run_expect "PR into a non-default base that says off: C1 still runs -> 1" 1 "secrets found" bash "$CHECKS/secrets.sh" "$g" --policy-dir "$pol"
+run_expect "PR into main whose own config says off: C1 still runs and finds the token -> 1" 1 "secrets found" bash "$CHECKS/secrets.sh" "$g" --policy-dir "$pol"
 run_expect "without --policy-dir the repo's own config is used (local default): off -> skipped" 0 "SKIPPED" bash "$CHECKS/secrets.sh" "$g"
 # fingerprint with a reason in the branch root: policy has none -> still 1
 fp=$(cd "$g" && "$GL" git . --config "$CHECKS/gitleaks-default.toml" --log-opts HEAD --exit-code 0 --no-banner --report-format json --report-path "$T/p3.json" >/dev/null 2>&1; python3 -I -c 'import json;print(" ".join(sorted({f["Fingerprint"] for f in json.load(open("'"$T"'/p3.json"))})))')
@@ -268,14 +297,14 @@ out=$(CHECKS_TOOLS_FILE="$T/notools.tsv" R "$g2" 2>&1); rc=$?
 run_expect "run.sh: not a repo -> 2" 2 "" R "$T/nonexistent"
 run_expect "run.sh: --block without --list -> 2" 2 "--list" R "$g" --block
 run_expect "run.sh: no origin/HEAD and no --policy-ref -> 2 (never a guess)" 2 "default branch" R "$(d=$(mkrepo noorig); cfg "$d" "$CFG_ALL"; echo a > "$d/a"; commit "$d"; echo "$d")"
-# --list: the same validator call the config job uses
+# --list: the same validator the gate uses
 g3=$(mkgate run3); cfg "$g3" "$CFG_BUILD"; commit "$g3" "build on"; git_ "$g3" push -q origin main; git_ "$g3" fetch -q
 read -r _ pdir < <(bash "$CHECKS/policy.sh" "$g3" 2>/dev/null)
 R "$g3" --list >"$T/list.out" 2>/dev/null; rc=$?
 python3 -I "$CHECKS/validate-config.py" "$pdir" > "$T/validator.out"
-[ $rc -eq 0 ] && cmp -s "$T/list.out" "$T/validator.out" && ok "--list prints exactly what the validator (the config job's call) prints" || { bad "--list differs from the validator output"; diff "$T/list.out" "$T/validator.out" | head -5; }
+[ $rc -eq 0 ] && cmp -s "$T/list.out" "$T/validator.out" && ok "--list prints exactly what the validator (the gate's validator) prints" || { bad "--list differs from the validator output"; diff "$T/list.out" "$T/validator.out" | head -5; }
 python3 -I "$CHECKS/validate-config.py" "$pdir" --github-output | sort > "$T/ghout.txt"
-grep '^run\.' "$T/list.out" | sed 's/^run\./run_/' | sort | cmp -s - "$T/ghout.txt" && ok "--list and the config job's --github-output name the same checks" || { bad "check set differs between --list and --github-output"; cat "$T/ghout.txt"; }
+grep '^run\.' "$T/list.out" | sed 's/^run\./run_/' | sort | cmp -s - "$T/ghout.txt" && ok "--list and the gate's --github-output name the same checks" || { bad "check set differs between --list and --github-output"; cat "$T/ghout.txt"; }
 printf '%s' "$(cat "$T/list.out")" | grep -q 'bun test' && printf '%s' "$(cat "$T/list.out")" | grep -q 'bun run build' && ok "--list shows the C5 commands in order" || bad "--list lacks the commands"
 grep -n 'bun test\|bun run build' "$T/list.out" | head -1 | grep -q 'bun test","bun run build"\|bun test.*bun run build' && ok "--list keeps the command order" || bad "--list command order"
 # the policy is main's even when the branch changed the commands

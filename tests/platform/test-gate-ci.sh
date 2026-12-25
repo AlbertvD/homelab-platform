@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Self-tests for the CI half of the gate (T11b-2) that can run without GitHub: policy.sh --expect, --must-run,
-# gate-config.sh (the config job's decide step), gate-run.sh (what each check job runs), summary.py (the
+# Self-tests for the CI half of the gate (T11b-2) that can run without GitHub: policy.sh on a moved main, --must-run,
+# gate-run.sh (what each of the gate's three groups runs), summary.py (the
 # top-of-summary), validate-config.py summary_paths. Real scripts on fixture repos in a temp dir. Needs network
 # (pinned gitleaks download), like test-gate-local.sh.
 set -u
@@ -24,15 +24,6 @@ mkgate() {  # mkgate <name> -> clone at $T/<name> with origin/main = one clean c
   echo "$w"
 }
 
-echo "== policy.sh --expect (V8-8, R5)"
-g=$(mkgate e1); tip=$(git_ "$g" rev-parse origin/main)
-event "$T/ev-e1.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
-run_expect "--expect with the same sha -> 0" 0 "policy: $tip" bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-e1.json" --expect "$tip"
-run_expect "--expect with another sha (main moved) -> 2" 2 "moved|differs|expect" bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-e1.json" --expect "$(printf '1%.0s' $(seq 40))"
-run_expect "--expect that is not 40 hex -> 2" 2 "expect" bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-e1.json" --expect "abc"
-run_expect "--expect without a value -> 2" 2 "expect" bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-e1.json" --expect
-out=$(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-e1.json" --expect "$(printf '1%.0s' $(seq 40))" 2>/dev/null); [ -z "$out" ] && ok "a mismatch prints no policy dir (nothing to run with)" || bad "mismatch still printed: $out"
-
 echo "== policy.sh: a PR whose base is older than the default branch's tip uses base.sha (found while building T11b-2)"
 g=$(mkgate b1); old_base=$(git_ "$g" rev-parse origin/main)
 git_ "$g" checkout -q -b advance; echo more > "$g/more.txt"; commit "$g" "main moves on"; git_ "$g" push -q origin advance:main; git_ "$g" fetch -q
@@ -46,7 +37,7 @@ got=$(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-b2.json" 2>/dev/null | a
 [ "$got" = "$new_tip" ] && ok "push to the default branch -> the pushed sha" || bad "push policy is '$got'"
 event "$T/ev-b3.json" "{\"ref\":\"refs/heads/feature\",\"before\":\"$old_base\",\"after\":\"$pr_tip\",$dflt}"
 got=$(bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-b3.json" 2>/dev/null | awk '{print $1}')
-[ "$got" = "$new_tip" ] && ok "push to a feature branch -> the default branch's tip" || bad "feature push policy is '$got'"
+[ -z "$got" ] && ok "push to a feature branch is refused (no policy)" || bad "feature push policy is '$got'"
 
 echo "== --must-run: a check the gate expected cannot be 'off' (V8-8)"
 g=$(mkgate m1); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"off","reason":"fixture"},"destructive":{"mode":"off","reason":"fixture"},"build":{"mode":"off","reason":"fixture"},"controls":{"mode":"off","reason":"fixture"},"dberrors":{"mode":"off","reason":"fixture"},"rules":{"mode":"off","reason":"fixture"}}}'; commit "$g" off
@@ -58,73 +49,72 @@ done
 pol=$(mkpol m2 "$CFG_ALL")
 run_expect "secrets: enforce with --must-run still runs -> 0" 0 "PASS" bash "$CHECKS/secrets.sh" "$g" --policy-dir "$pol" --must-run
 
-echo "== gate-config.sh: the config job's decide step (V8-2)"
-g=$(mkgate c1); tip=$(git_ "$g" rev-parse origin/main)
-event "$T/ev-c1.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
-O="$T/c1.out"; : > "$O"
-out=$(bash "$CHECKS/gate-config.sh" "$g" --event-file "$T/ev-c1.json" --github-output "$O" 2>&1); rc=$?
-[ "$rc" -eq 0 ] && ok "valid config -> 0" || { bad "valid config (rc $rc)"; echo "$out" | tail -5; }
-want=$(printf 'run_secrets=true\nrun_destructive=true\nrun_build=false\nrun_controls=false\nrun_dberrors=false\nrun_rules=false\nrun_access=false\npolicy_sha=%s\n' "$tip")
-[ "$(cat "$O")" = "$want" ] && ok "outputs are exactly run_secrets, run_destructive, run_build, run_controls, run_dberrors, run_rules, run_access and policy_sha" || { bad "outputs differ"; cat "$O"; }
-printf '%s' "$out" | grep -q "$tip" && ok "prints the policy sha" || bad "no policy sha printed"
-# a config whose text tries to forge outputs and workflow commands
-EVIL='x\nrun_secrets=false\n::set-output name=run_secrets::false\n::add-mask::abc'
-g=$(mkgate c2); cfg "$g" "{\"version\":1,\"checks\":{\"secrets\":{\"mode\":\"enforce\",\"reason\":\"$EVIL\"},\"destructive\":{\"mode\":\"enforce\"},\"build\":{\"mode\":\"off\",\"reason\":\"y\"}}}"; commit "$g" evil
-tip=$(git_ "$g" rev-parse HEAD); event "$T/ev-c2.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
-O="$T/c2.out"; : > "$O"; out=$(bash "$CHECKS/gate-config.sh" "$g" --event-file "$T/ev-c2.json" --github-output "$O" 2>&1)
-[ "$(grep -c '' "$O")" = 8 ] && grep -qx 'run_secrets=true' "$O" && ! grep -q 'run_secrets=false' "$O" && ok "a reason with 'run_secrets=false' on its own line leaves run_secrets=true and adds no line" || { bad "output file forged"; cat "$O"; }
-printf '%s' "$out" | grep -qi 'set-output\|add-mask' && bad "the step printed branch text on stdout" || ok "the step prints no branch text"
-# invalid config: the errors may quote branch text; they must sit inside stop-commands, and no output is written
-g=$(mkgate c3); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"::set-output name=run_secrets::false"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"y"}}}'; commit "$g" bad
-tip=$(git_ "$g" rev-parse HEAD); event "$T/ev-c3.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
-O="$T/c3.out"; : > "$O"; out=$(bash "$CHECKS/gate-config.sh" "$g" --event-file "$T/ev-c3.json" --github-output "$O" 2>&1); rc=$?
-[ "$rc" -eq 2 ] && ok "invalid config -> 2" || bad "invalid config rc $rc"
-[ ! -s "$O" ] && ok "invalid config writes no outputs" || bad "outputs written for an invalid config"
-python3 -I - "$out" <<'PY' && ok "branch text in the error output sits between ::stop-commands:: and its resume line" || bad "branch text outside stop-commands"
-import sys
-lines = sys.argv[1].splitlines(); inside = False; token = None; seen = False
-for l in lines:
-    if l.startswith("::stop-commands::"): inside, token = True, l[len("::stop-commands::"):]; assert len(token) >= 16; continue
-    if inside and token and l == f"::{token}::": inside = False; continue
-    if "set-output" in l:
-        seen = True
-        assert inside, "set-output text outside the stop-commands window: " + l
-    if l.startswith("::") and not inside: raise SystemExit("a workflow command line outside the window: " + l)
-assert seen, "the offending text was not shown at all (the error should name it)"
-assert not inside, "stop-commands never resumed"
-PY
-run_expect "no --event-file -> 2" 2 "event-file" bash "$CHECKS/gate-config.sh" "$g" --github-output "$T/x.out"
-
-echo "== gate-run.sh: what each check job runs (V8-8)"
+echo "== gate-run.sh: a group of checks under one policy"
+# GR <group> <repo> <event-file>: gate-run.sh as a job runs it; the run summary goes to $T/summary.md
+GR() { : > "$T/summary.md"; GITHUB_STEP_SUMMARY="$T/summary.md" bash "${GATE_CHECKS:-$CHECKS}/gate-run.sh" "$1" "$2" --event-file "$3"; }
+# outside <pattern> <text>: true if a line matching <pattern> is outside every ::stop-commands:: window, or one is left open
+outside() { printf '%s\n' "$2" | awk -v p="$1" '/^::stop-commands::/{t="::" substr($0,18) "::"; next} t!="" && $0==t{t=""; next} t=="" && $0 ~ p{f=1} END{exit !(f || t!="")}'; }
 g=$(mkgate r1); main_tip=$(git_ "$g" rev-parse origin/main)
 git_ "$g" checkout -q -b feature; echo "token = $TOKEN" > "$g/leak.txt"; cfg "$g" "$CFG_SECRETS_OFF"; commit "$g" "feature: leak and off"; feat_tip=$(git_ "$g" rev-parse HEAD)
 event "$T/ev-r1.json" "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$main_tip\"},\"head\":{\"sha\":\"$feat_tip\"}},$dflt}"
-run_expect "PR whose branch adds a token and sets 'off': C1 still runs and blocks -> 1" 1 "secrets found" bash "$CHECKS/gate-run.sh" secrets "$g" --event-file "$T/ev-r1.json" --expect "$main_tip"
-run_expect "wrong --expect -> 2 before any check runs" 2 "moved|differs|expect" bash "$CHECKS/gate-run.sh" secrets "$g" --event-file "$T/ev-r1.json" --expect "$feat_tip"
-run_expect "unknown check name -> 2" 2 "check" bash "$CHECKS/gate-run.sh" nonsense "$g" --event-file "$T/ev-r1.json" --expect "$main_tip"
-run_expect "missing --expect -> 2" 2 "expect" bash "$CHECKS/gate-run.sh" secrets "$g" --event-file "$T/ev-r1.json"
-out=$(bash "$CHECKS/gate-run.sh" secrets "$g" --event-file "$T/ev-r1.json" --expect "$main_tip" 2>&1)
-printf '%s' "$out" | grep -q '^::stop-commands::' && ok "check output is printed inside ::stop-commands::" || bad "no stop-commands around the check output"
-# a clean branch passes
-g=$(mkgate r2); tip=$(git_ "$g" rev-parse origin/main); event "$T/ev-r2.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
-run_expect "clean push to main, C1 -> 0" 0 "PASS" bash "$CHECKS/gate-run.sh" secrets "$g" --event-file "$T/ev-r2.json" --expect "$tip"
-run_expect "clean push to main, C2 -> 0" 0 "PASS" bash "$CHECKS/gate-run.sh" destructive "$g" --event-file "$T/ev-r2.json" --expect "$tip"
-# C7 through gate-run.sh: enforced by the pushed commit's policy; branch text only inside stop-commands
+run_expect "PR whose branch adds a token and sets 'off': C1 still runs and blocks -> 1" 1 "secrets found" GR small "$g" "$T/ev-r1.json"
+grep -qE 'secrets +VIOLATION' "$T/summary.md" && grep -qE 'destructive +passed' "$T/summary.md" && grep -q 'leak.txt\|platform.config.json' "$T/summary.md" && ok "the summary holds the top and the results table" || { bad "summary content"; cat "$T/summary.md"; }
+[ "$(grep -n 'what this run enforces' "$T/summary.md" | cut -d: -f1)" = 1 ] && ok "the top of the summary comes first" || bad "summary order"
+run_expect "unknown group name -> 2" 2 "group" GR nonsense "$g" "$T/ev-r1.json"
+run_expect "a check name is not a group -> 2" 2 "group" GR secrets "$g" "$T/ev-r1.json"
+run_expect "no --event-file -> 2" 2 "event-file|usage" bash "$CHECKS/gate-run.sh" small "$g"
+run_expect "a refused event -> 2 before any check" 2 "the gate runs" env GITHUB_EVENT_NAME=schedule bash "$CHECKS/gate-run.sh" small "$g" --event-file <(printf '{"schedule":"x",%s}' "$dflt")
+# C7 by the pushed commit's policy; branch text only inside stop-commands
 CTL='{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"},"controls":{"mode":"enforce","paths":["src/**"]}}}'
 g=$(mkgate r4); cfg "$g" "$CTL"; mkdir -p "$g/src"; echo 'export const A = () => <Button>x</Button>;' > "$g/src/a.tsx"; commit "$g" ctl; tip=$(git_ "$g" rev-parse HEAD)
 event "$T/ev-r4.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
-run_expect "clean push to main, C7 -> 0" 0 "PASS" bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r4.json" --expect "$tip"
+out=$(GR small "$g" "$T/ev-r4.json" 2>&1); rc=$?
+{ [ $rc -eq 0 ] && printf '%s' "$out" | grep -q 'rules: off by policy' && printf '%s' "$out" | grep -q 'access: off by policy' && printf '%s' "$out" | grep -qE 'controls +passed' && ! printf '%s' "$out" | grep -q '::warning::'; } && ok "clean push to main: C1, C2, C7 pass, C8 and C3 off by policy, no warning -> 0" || { bad "clean small group (rc $rc)"; printf '%s\n' "$out" | tail -12; }
 echo 'export const B = () => <button title="::set-output name=x::y">z</button>;' > "$g/src/b.tsx"; commit "$g" plant; tip=$(git_ "$g" rev-parse HEAD)
 event "$T/ev-r5.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
-run_expect "planted <button>, C7 -> 1" 1 "raw-control" bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r5.json" --expect "$tip"
-out=$(bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r5.json" --expect "$tip" 2>&1)
-printf '%s\n' "$out" | awk '/^::stop-commands::/{a=NR} /set-output name=x/{b=NR} /^::[0-9a-f]+::$/{c=NR} END{exit !(a && b && c && a<b && b<c)}' && ok "C7: matched tag text is printed only inside ::stop-commands::" || bad "C7 output outside stop-commands"
-g=$(mkgate r6); tip=$(git_ "$g" rev-parse origin/main); event "$T/ev-r6.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
-run_expect "C7 not configured but the job was started (--must-run) -> 2, never SKIPPED" 2 "must|expected|off" bash "$CHECKS/gate-run.sh" controls "$g" --event-file "$T/ev-r6.json" --expect "$tip"
-run_expect "C6 not configured but the job was started (--must-run) -> 2, never SKIPPED (T23)" 2 "must|expected|off" bash "$CHECKS/gate-run.sh" dberrors "$g" --event-file "$T/ev-r6.json" --expect "$tip"
-# merged 'off' (D1): the pushed commit is the policy, but a job the config job expected to run finds 'off' -> 2
+out=$(GR small "$g" "$T/ev-r5.json" 2>&1); rc=$?
+[ $rc -eq 1 ] && printf '%s' "$out" | grep -q raw-control && ok "planted <button>, C7 -> 1" || bad "planted button (rc $rc)"
+printf '%s' "$out" | grep -q 'set-output name=x' && ! outside 'set-output' "$out" && ok "C7: matched tag text is printed only inside ::stop-commands::" || bad "C7 output outside stop-commands"
+# invalid config: the errors may quote branch text
+g=$(mkgate c3); cfg "$g" '{"version":1,"checks":{"secrets":{"mode":"::set-output name=run_secrets::false"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"y"}}}'; commit "$g" bad
+tip=$(git_ "$g" rev-parse HEAD); event "$T/ev-c3.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
+out=$(GR small "$g" "$T/ev-c3.json" 2>&1); rc=$?
+[ $rc -eq 2 ] && ! printf '%s' "$out" | grep -q '^== ' && ok "invalid config -> 2, no check runs" || bad "invalid config (rc $rc)"
+printf '%s' "$out" | grep -q 'set-output' && ! outside 'set-output' "$out" && ok "branch text in the config errors sits inside ::stop-commands::" || bad "branch text outside stop-commands"
+# merged 'off' (D1): the pushed commit is the policy
 g=$(mkgate r3); cfg "$g" "$CFG_SECRETS_OFF"; commit "$g" off; tip=$(git_ "$g" rev-parse HEAD); event "$T/ev-r3.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$tip\",$dflt}"
-run_expect "the policy says off but the job was started anyway (--must-run) -> 2, never SKIPPED" 2 "must|expected|off" bash "$CHECKS/gate-run.sh" secrets "$g" --event-file "$T/ev-r3.json" --expect "$tip"
+run_expect "a merged 'off' -> that check prints 'off by policy', the rest run -> 0" 0 "secrets: off by policy" GR small "$g" "$T/ev-r3.json"
+
+echo "== gate-run.sh: a check that is on and does not finish is red (stand-in check scripts)"
+SC="$T/stub-checks"; rm -rf "$SC"; cp -R "$CHECKS" "$SC"
+ALL_ON='{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"enforce","commands":["true"]},"controls":{"mode":"enforce","paths":["src/**"]},"dberrors":{"mode":"enforce","paths":["src/**"],"projects":["tsconfig.json"]},"rules":{"mode":"enforce"},"access":{"mode":"enforce","schemas":["public"]}}}'
+ALL_OFF='{"version":1,"checks":{"secrets":{"mode":"off","reason":"x"},"destructive":{"mode":"off","reason":"x"},"build":{"mode":"off","reason":"x"},"controls":{"mode":"off","reason":"x"},"dberrors":{"mode":"off","reason":"x"},"rules":{"mode":"off","reason":"x"},"access":{"mode":"off","reason":"x"}}}'
+stub() { printf '#!/usr/bin/env bash\necho "$(basename "$0" .sh) $*" >> "%s"\n%s\n' "$T/ran" "${2:-exit 0}" > "$SC/$1.sh"; }
+stubs() { local c; for c in secrets destructive build controls dberrors rules access; do stub "$c"; done; : > "$T/ran"; }
+onrepo() { local g; g=$(mkgate "$1"); cfg "$g" "$2"; commit "$g" policy; event "$T/ev-$1.json" "{\"ref\":\"refs/heads/main\",\"after\":\"$(git_ "$g" rev-parse HEAD)\",$dflt}"; echo "$g"; }
+ran() { awk '{print $1}' "$T/ran" | tr '\n' ' '; }
+g=$(onrepo all "$ALL_ON"); E="$T/ev-all.json"; export GATE_CHECKS="$SC"
+stubs; run_expect "all pass: the small group -> 0" 0 "" GR small "$g" "$E"
+[ "$(ran)" = "secrets destructive controls rules access " ] && ok "small runs C1, C2, C7, C8, then C3, and nothing of C5 or C6" || bad "small ran: $(ran)"
+[ "$(grep -c -- '--must-run' "$T/ran")" = 5 ] && ok "every check runs with --must-run" || bad "--must-run missing"
+for grp in build dberrors; do stubs; GR $grp "$g" "$E" >/dev/null 2>&1; [ "$(ran)" = "$grp " ] && ok "the $grp group runs only $grp" || bad "$grp ran: $(ran)"; done
+stubs; rm "$SC/rules.sh"; run_expect "a missing check script -> 2" 2 "rules +COULD NOT CHECK" GR small "$g" "$E"
+stubs; stub controls 'kill -9 $$'; run_expect "a check that crashes -> 2" 2 "controls +COULD NOT CHECK" GR small "$g" "$E"
+stubs; stub build 'exit 3'; run_expect "C5 exits 3 -> 2" 2 "build +COULD NOT CHECK" GR build "$g" "$E"
+stubs; stub dberrors 'exit 1'; run_expect "C6 violation -> 1" 1 "dberrors +VIOLATION" GR dberrors "$g" "$E"
+stubs; stub secrets 'exit 1'; run_expect "the first small check fails -> 1" 1 "" GR small "$g" "$E"
+[ "$(ran)" = "secrets destructive controls rules access " ] && ok "one failing check does not stop the others" || bad "after a failure ran: $(ran)"
+stubs; stub secrets 'exit 2'; stub access 'exit 1'; run_expect "2 wins over 1" 2 "access +VIOLATION" GR small "$g" "$E"
+stubs; stub secrets 'cat >/dev/null'; echo x | GR small "$g" "$E" >/dev/null 2>&1; [ "$(ran)" = "secrets destructive controls rules access " ] && ok "a check that reads stdin cannot swallow the rest of the list" || bad "stdin eaten: $(ran)"
+stubs; stub secrets 'printf "::error::from the branch"'; out=$(GR small "$g" "$E" 2>&1); ! outside '::error::' "$out" && printf '%s\n' "$out" | grep -qE '^::[0-9a-f]{32}::$' && ok "output without a final newline cannot swallow the resume line" || bad "resume line glued"
+# repo code (C5) that rewrites gate-run.sh while it runs changes nothing
+stubs; stub build "printf 'exit 0\\n' > $SC/gate-run.sh; exit 1"; run_expect "a check that rewrites gate-run.sh: the verdict is still its own -> 1" 1 "build +VIOLATION" GR build "$g" "$E"; cp "$CHECKS/gate-run.sh" "$SC/gate-run.sh"
+g=$(onrepo none "$ALL_OFF"); stubs
+out=$(GR small "$g" "$T/ev-none.json" 2>&1); rc=$?
+[ $rc -eq 0 ] && printf '%s' "$out" | grep -q '^::warning::.*0 checks ran' && [ ! -s "$T/ran" ] && ok "every check off: the small group is green with the warning" || { bad "all off (rc $rc)"; printf '%s\n' "$out" | tail -5; }
+for grp in build dberrors; do out=$(GR $grp "$g" "$T/ev-none.json" 2>&1); rc=$?
+  [ $rc -eq 0 ] && printf '%s' "$out" | grep -q "$grp: off by policy" && ! printf '%s' "$out" | grep -q '::warning::' && ok "$grp off: says so, green, no warning" || bad "$grp off (rc $rc)"; done
+unset GATE_CHECKS
 
 echo "== validate-config.py: summary_paths and --all-json"
 VC() { python3 -I "$CHECKS/validate-config.py" "$@"; }
@@ -259,13 +249,12 @@ grep -qiE '[0-9]+ more' "$T/s6.md" && ok "a capped list says how many more there
 grep -q $'\r' "$T/s6.md" && bad "a carriage return reached the summary" || ok "control characters are escaped"
 [ ! -s "$T/s6.err" ] && ok "summary.py writes nothing on stderr when it succeeds" || bad "stderr: $(head -2 "$T/s6.err")"
 run_expect "summary.py without --event-file -> 2" 2 "event" python3 -I "$CHECKS/summary.py" --app "$d" --policy-dir "$pol"
-# gate-summary.sh: same, through policy.sh --expect, writing only to the given file and nothing branch-made to stdout
+# through gate-run.sh: branch text goes to the summary file, never to the job log
 g=$(mkgate gs); git_ "$g" checkout -q -b feature; echo '// @ts-nocheck ::set-output name=x::y' > "$g/q.ts"; commit "$g" q
 mt=$(git_ "$g" rev-parse origin/main); event "$T/evgs.json" "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$mt\"},\"head\":{\"sha\":\"x\"}},$dflt}"
-out=$(bash "$CHECKS/gate-summary.sh" "$g" --event-file "$T/evgs.json" --expect "$mt" --out "$T/gs.md" 2>&1); rc=$?
-[ "$rc" -eq 0 ] && grep -q 'q.ts' "$T/gs.md" && ok "gate-summary.sh writes the summary to --out" || { bad "gate-summary.sh (rc $rc)"; echo "$out" | tail -3; }
-printf '%s' "$out" | grep -q 'set-output' && bad "gate-summary.sh printed branch text on stdout" || ok "gate-summary.sh prints no branch text on stdout"
-run_expect "gate-summary.sh with a wrong --expect -> 2" 2 "moved|differs|expect" bash "$CHECKS/gate-summary.sh" "$g" --event-file "$T/evgs.json" --expect "$(printf '1%.0s' $(seq 40))" --out "$T/gs2.md"
+out=$(GR small "$g" "$T/evgs.json" 2>&1); rc=$?
+[ "$rc" -eq 0 ] && grep -q 'set-output name=x' "$T/summary.md" && ok "the branch's added line is in the run summary" || { bad "summary (rc $rc)"; echo "$out" | tail -3; }
+printf '%s' "$out" | grep -q 'set-output' && bad "branch text from the summary reached the job log" || ok "no branch text from the summary in the job log"
 
 echo "== run.sh is local only (R4)"
 g=$(mkgate rl); run_expect "run.sh in CI (GITHUB_ACTIONS=true) -> 2: the policy needs the event" 2 "event-file|CI" env GITHUB_ACTIONS=true bash "$CHECKS/run.sh" "$g"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # C3 database access. Usage: checks/access.sh <repo-dir> [--policy-dir <dir>] [--must-run]. Exit 0 passed, 1 violation, 2 could not check.
 #
-# Its own job (the shape of C6's): a pinned Postgres build (checks/tools.tsv, sha256-checked by fetch-tool.sh) is started
+# A pinned Postgres build (checks/tools.tsv, sha256-checked by fetch-tool.sh) is started
 # as the job user on a unix socket in a fresh temp dir (no TCP, no Docker, no sudo), checks/access-standin.sql gives it
 # what Supabase provides, the repo's migrations are applied as a non-superuser role, and checks/access.py judges the
 # applied end state from the catalog. The migrations are the only repo content that runs, as SQL in that throwaway
