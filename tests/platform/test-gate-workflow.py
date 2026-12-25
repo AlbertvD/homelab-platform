@@ -129,11 +129,9 @@ cwv = importlib.util.module_from_spec(spec); spec.loader.exec_module(cwv)
 check("gate.yml as written passes the checker", list(cwv.check_file(GATE)) == [], str(list(cwv.check_file(GATE))))
 def findings_for(cond):
     base = yaml.safe_load((ROOT / ".github" / "workflows" / "safety.yml").read_text())
-    name, j = next((n, j) for n, j in base["jobs"].items() if "needs" in j)
-    j["if"] = cond
+    next(s for s in base["jobs"]["checks"]["steps"] if s.get("id") == "platform")["if"] = cond
     d = Path(tempfile.mkdtemp()); f = d / "safety.yml"; f.write_text(yaml.safe_dump(base)); return list(cwv.check_file(f))
-for cond in ["always()", "always() && needs.resolve-platform.result == 'success'", "failure() && needs.resolve-platform.result == 'success'"]:
-    check(f"a job that uses the resolved commit may set no status condition: {cond}", any(r == "d" for r, _ in findings_for(cond)), "no finding")
-
+for cond in ["always()", "${{ !cancelled() }}", "failure()"]:
+    check(f"a checkout of the resolved commit may set no status condition: {cond}", any(r == "d" for r, _ in findings_for(cond)), "no finding")
 print(f"\ngate-workflow: {PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

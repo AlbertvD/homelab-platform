@@ -6,7 +6,8 @@ source "$(dirname "$0")/lib/common.sh"
 
 eval_header "Compose File Validation"
 
-CHANGED_FILES=$(get_changed_files "${1:-}")
+# With SCAN_ALL every compose file is read when there is no list, so a failed comparison is no problem.
+CHANGED_FILES=$(get_changed_files "${1:-}") || [ "${SCAN_ALL:-}" = "true" ] || { eval_fail "could not check: git diff failed"; eval_exit; }
 COMPOSE_FILES=$(echo "$CHANGED_FILES" | grep -E 'compose\.(yml|yaml)$' || true)
 
 if [ -z "$COMPOSE_FILES" ]; then
@@ -87,7 +88,7 @@ while IFS= read -r file; do
       eval_pass "YAML syntax OK: $file"
     fi
   else
-    eval_warn "Neither docker nor yq available — skipping syntax check for $file"
+    eval_fail "could not check: neither docker nor yq available for $file"
   fi
 
   for ip in "${BLOCKED_IPS[@]}"; do

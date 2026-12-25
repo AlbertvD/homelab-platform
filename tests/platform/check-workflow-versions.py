@@ -3,16 +3,12 @@
 
 Fails when a file in .github/workflows/:
   a. looks up the newest commit with ls-remote;
-  b. checks out this repo at anything but job.workflow_sha or the output of
-     resolve-platform;
+  b. checks out this repo at anything but job.workflow_sha;
   c. calls a workflow of this repo by its full name, which points at another
      version than its own;
   d. uses job.workflow_sha for a checkout without a step that checks the value
      first. That step is run here: it must accept a good value and reject a bad
-     sha or repository. If other jobs take the ref from resolve-platform, its
-     output must be what that step wrote, each of those jobs must need it
-     directly, and neither the job nor the step may continue-on-error. Such a
-     job may set no status condition of its own.
+     sha or repository. The checkout may set no status condition of its own.
 
 Not covered: other ways to fetch main, such as git clone or curl in a script, a
 step that uses an action from this repo, or a checkout that names the repo or
@@ -36,7 +32,6 @@ except ImportError:
 REPO = "AlbertvD/homelab-platform"
 OWN_SHA = "${{job.workflow_sha}}"
 OWN_REPO = "${{job.workflow_repository}}"
-RESOLVED = "${{needs.resolve-platform.outputs.platform_sha}}"
 
 STATUS_FUNCTION = re.compile(r"(success|always|failure|cancelled)\(", re.IGNORECASE)
 GOOD_SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -75,28 +70,8 @@ def is_value_check(step):
     return run_check(step, GOOD_SHA)[0] and not any(run_check(step, *case)[0] for case in bad)
 
 
-def resolver_problem(resolver):
-    """Why the output of resolve-platform cannot be trusted as a ref, or None."""
-    if resolver.get("continue-on-error"):
-        return "resolve-platform has continue-on-error"
-    output = squash((resolver.get("outputs") or {}).get("platform_sha"))
-    source = re.fullmatch(r"\$\{\{steps\.([\w-]+)\.outputs\.([\w-]+)\}\}", output)
-    if not source:
-        return f"the output platform_sha is '{output}', not the output of a step"
-    step_id, key = source.groups()
-    step = next((s for s in resolver.get("steps") or [] if s.get("id") == step_id), {})
-    if not is_value_check(step):
-        return (f"step '{step_id}', which gives the output, does not pass the value check "
-                "(only the step's own env is seen; no if or continue-on-error)")
-    written = [line for line in run_check(step, GOOD_SHA)[1].splitlines()
-               if line.startswith((f"{key}=", f"{key}<<"))]
-    if not written or written[-1] != f"{key}={GOOD_SHA}":
-        return f"step '{step_id}' does not write the checked value to '{key}'"
-    return None
-
-
 def has_status_condition(node):
-    """True if the job or step condition replaces the default success()."""
+    """True if the step condition replaces the default success()."""
     return bool(STATUS_FUNCTION.search(squash(node.get("if"))))
 
 
@@ -110,9 +85,6 @@ def is_platform_checkout(step):
 def check_file(path):
     """Yield (rule, message) for every breach in one workflow file."""
     jobs = (yaml.safe_load(path.read_text()) or {}).get("jobs") or {}
-    resolver = jobs.get("resolve-platform") or {}
-    problem = resolver_problem(resolver)
-
     for job_name, job in jobs.items():
         uses = str(job.get("uses", ""))
         if uses.lower().startswith(f"{REPO}/.github/workflows/".lower()):
@@ -131,23 +103,13 @@ def check_file(path):
             if not is_platform_checkout(step):
                 continue
             ref = squash((step.get("with") or {}).get("ref"))
-            if ref not in (OWN_SHA, RESOLVED):
+            if ref != OWN_SHA:
                 yield "b", f"job {job_name} checks out {REPO} at {ref or '(no ref, so main)'}"
-            elif ref == OWN_SHA:
-                if not checked:
-                    yield "d", (f"job {job_name}: no earlier step passes the value check "
-                                "(only a step's own env is seen; sha and repository must both be checked)")
-                elif has_status_condition(step):
-                    yield "d", f"job {job_name} can check out even when the value check failed"
-            else:
-                needs = job.get("needs") or []
-                if "resolve-platform" not in ([needs] if isinstance(needs, str) else needs):
-                    yield "d", f"job {job_name} uses the resolved value without needing resolve-platform"
-                if problem:
-                    yield "d", f"job {job_name} uses the resolved value, but {problem}"
-                if has_status_condition(job):
-                    yield "d", (f"job {job_name} has its own status condition, so it can run when "
-                                "resolve-platform failed (an empty ref means main)")
+            elif not checked:
+                yield "d", (f"job {job_name}: no earlier step passes the value check "
+                            "(only a step's own env is seen; sha and repository must both be checked)")
+            elif has_status_condition(step):
+                yield "d", f"job {job_name} can check out even when the value check failed"
 
 
 def main():

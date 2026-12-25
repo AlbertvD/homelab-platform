@@ -1,9 +1,9 @@
-# CI for homelab-platform itself: the existing eval self-tests and a secret scan.
+# CI for homelab-platform itself: the self-tests and a secret scan of the full history.
 #
 # The self-tests cover the check scripts only partly; more tests follow later.
 #
-# The secret scan calls gitleaks.yml by local path, so a PR that changes that
-# workflow runs its own version of it.
+# The secret scan is checks/secrets.sh from the commit under test, so a PR that
+# changes it runs its own version.
 
 name: Platform CI
 
@@ -26,6 +26,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          # the secret scan reads the full history
+          fetch-depth: 0
       # update-environment: false keeps the runner's system python3 first on PATH: the self-tests use it, and it has
       # PyYAML. This Python is for the Semgrep install only.
       - id: py
@@ -42,9 +44,6 @@ jobs:
           tail -1 "$RUNNER_TEMP/install-semgrep.out" >> "$GITHUB_PATH"
       - name: Run eval self-tests
         run: make test-platform
-
-  secret-scan:
-    name: Secret Scan
-    uses: ./.github/workflows/gitleaks.yml
-    with:
-      runner: ubuntu-latest
+      - name: Secret scan
+        if: ${{ !cancelled() }}
+        run: bash checks/secrets.sh .

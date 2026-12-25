@@ -69,7 +69,7 @@ run_compose() {  # $1 = compose file, $2 = .env, $3 = values.txt; sets RC and OU
   printf '%b' "$1" > "$d/docker-compose.yml"
   if [ -n "${2:-}" ]; then printf '%b' "$2" > "$d/.env"; fi       # project env file
   if [ -n "${3:-}" ]; then printf '%b' "$3" > "$d/values.txt"; fi # for env_file:
-  OUT="$(cd "$d" && env -u GITHUB_BASE_REF -u X -u PORT SCAN_ALL=true bash "$PLATFORM_DIR/evals/compose-validate.sh" 2>&1)" && RC=0 || RC=$?
+  OUT="$(cd "$d" && env -u GITHUB_BASE_REF -u X -u PORT PATH="${RUN_PATH:-$PATH}" SCAN_ALL=true bash "$PLATFORM_DIR/evals/compose-validate.sh" 2>&1)" && RC=0 || RC=$?
   rm -rf "$d"
 }
 assert_out() {  # $1 = description, $2 = fixed string expected in OUT
@@ -83,6 +83,11 @@ run_compose "$SVC    image: nginx\n    ports: [\"\${PORT:-8080}:80\"]\n"; assert
 run_compose "$SVC    image: nginx\n    working_dir: \${HOME}\n"; assert_exit "compose-validate: a file referencing HOME passes" 0 "$RC"
 run_compose "$SVC    image: nginx\n"; assert_exit "compose-validate: no variables passes" 0 "$RC"
 assert_out "compose-validate: no-variables file was syntax-checked" "Syntax OK"
+NOTOOLS="$(mktemp -d)"   # what the script needs, without docker and yq
+for t in bash dirname git grep sed sort head find cat; do ln -s "$(command -v $t)" "$NOTOOLS/$t"; done
+RUN_PATH="$NOTOOLS" run_compose "$SVC    image: nginx\n"; assert_exit "compose-validate: neither docker nor yq is red" 1 "$RC"
+assert_out "compose-validate: it says it could not check" "could not check: neither docker nor yq"
+rm -rf "$NOTOOLS"
 run_compose "$SVC    image: \${X:?}\n    no_such_key: true\n"; assert_exit "compose-validate: real error still fails" 1 "$RC"
 if command -v docker &>/dev/null; then
   assert_out "compose-validate: compose's own message is shown" "no_such_key"

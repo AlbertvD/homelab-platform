@@ -13,23 +13,26 @@ on:
         type: string
         default: 'ubuntu-latest'
     secrets:
+      # Not read: the platform repo is public. Declared because callers pass it by
+      # name, and a secret that is not declared stops the whole workflow.
       PLATFORM_TOKEN:
-        required: true
+        required: false
       SEMGREP_APP_TOKEN:
         required: false
 
 jobs:
-  resolve-platform:
-    name: Resolve Platform SHA
+  # One job, so the runner gets ready once. Every check runs also when an earlier
+  # one is red; "Result" turns the job red and names each check.
+  checks:
+    name: Safety checks
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    outputs:
-      platform_sha: ${{ steps.sha.outputs.sha }}
+    timeout-minutes: 10
     steps:
       # job.workflow_sha is the commit this file was loaded from, so callers get
       # the scripts that belong to the version they call. Never use an empty
       # value: checkout would silently take main.
-      - name: Get own commit
-        id: sha
+      - name: Check own version
+        id: own
         env:
           OWN_REPOSITORY: ${{ job.workflow_repository }}
           OWN_SHA: ${{ job.workflow_sha }}
@@ -42,57 +45,94 @@ jobs:
             echo "::error::job.workflow_sha is not a 40-character commit id: '$OWN_SHA' (the runner may be too old)"
             exit 1
           fi
-          echo "sha=$OWN_SHA" >> "$GITHUB_OUTPUT"
-
-  destructive-check:
-    name: Destructive Op Check
-    needs: resolve-platform
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: app
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
-      # Always checked out at the resolved SHA, never restored from actions/cache:
-      # a cache entry could be poisoned by PR code and its scripts run with secrets.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+          persist-credentials: false
+      # Always checked out at its own commit, never restored from actions/cache:
+      # a cache entry could be poisoned by PR code.
+      - id: platform
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: AlbertvD/homelab-platform
-          ref: ${{ needs.resolve-platform.outputs.platform_sha }}
+          ref: ${{ job.workflow_sha }}
           path: .platform
-          token: ${{ secrets.PLATFORM_TOKEN }}
           persist-credentials: false
-      - name: Run destructive operation check
+      - name: Destructive operations
+        id: destructive
+        if: ${{ !cancelled() && steps.platform.outcome == 'success' }}
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: bash .platform/evals/destructive-op-check.sh
-
-  compose-validate:
-    name: Compose Validate
-    if: ${{ inputs.run_compose_validate }}
-    needs: resolve-platform
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          fetch-depth: 0
-      # Always checked out at the resolved SHA, never restored from actions/cache:
-      # a cache entry could be poisoned by PR code and its scripts run with secrets.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          repository: AlbertvD/homelab-platform
-          ref: ${{ needs.resolve-platform.outputs.platform_sha }}
-          path: .platform
-          token: ${{ secrets.PLATFORM_TOKEN }}
-          persist-credentials: false
-      - name: Run compose validation
+      - name: Compose files
+        id: compose
+        if: ${{ !cancelled() && steps.platform.outcome == 'success' && inputs.run_compose_validate }}
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: bash .platform/evals/compose-validate.sh
-
-  gitleaks:
-    name: Secret Detection
-    # $/ is this repo at this file's own commit, so there is no pin to bump.
-    uses: $/.github/workflows/gitleaks.yml
-    with:
-      runner: ${{ inputs.runner }}
+      # A PR: its own commits (HEAD is GitHub's merge commit). A push: its commits,
+      # or all history when the old tip is not here. Anything else: all history.
+      # The repo's .gitleaks.toml, .gitleaksignore and gitleaks:allow count.
+      - name: Secrets
+        id: secrets
+        if: ${{ !cancelled() && steps.platform.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -o pipefail
+          gitleaks=$(bash .platform/checks/fetch-tool.sh gitleaks "$RUNNER_TEMP/tools")
+          range=()
+          log=(--full-history --all --diff-filter=tuxdb)   # what gitleaks reads without a range
+          span=
+          if [[ "$EVENT" == pull_request ]]; then
+            span=HEAD^1..HEAD
+          elif [[ "$EVENT" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            span="$BEFORE..HEAD"
+          fi
+          if [[ -n "$span" ]]; then range=("--log-opts=$span") log=("$span"); fi
+          rc=0
+          "$gitleaks" git . "${range[@]}" --redact --verbose --no-banner --no-color >"$RUNNER_TEMP/gitleaks.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/gitleaks.log"
+          # gitleaks exits 0 when git itself fails, after scanning nothing.
+          if grep -qE '^[^ ]+ ERR ' "$RUNNER_TEMP/gitleaks.log"; then
+            echo "::error::could not check: gitleaks reported an error"
+            exit 2
+          fi
+          # A git that dies without a word leaves no ERR line, so count the commits that add text ourselves.
+          expected=$(git log -p -U0 --format=@@@%H "${log[@]}" | LC_ALL=C awk '/^@@@/ {c=$0} /^\+\+\+ "?b\// {seen[c]=1} END {for (k in seen) n++; print n+0}') ||
+            { echo "::error::could not check: git log failed"; exit 2; }
+          scanned=$(sed -n 's/.* \([0-9][0-9]*\) commits scanned.*/\1/p' "$RUNNER_TEMP/gitleaks.log")
+          if [[ "$rc" == 0 && "$scanned" != "$expected" ]]; then
+            echo "::error::could not check: gitleaks scanned '$scanned' commits, git has $expected with added text"
+            exit 2
+          fi
+          exit "$rc"
+      - name: Result
+        id: result
+        if: ${{ always() }}
+        env:
+          DESTRUCTIVE: ${{ steps.destructive.outcome }}
+          COMPOSE: ${{ steps.compose.outcome }}
+          SECRETS: ${{ steps.secrets.outcome }}
+          RUN_COMPOSE: ${{ inputs.run_compose_validate }}
+        run: |
+          red=0
+          for check in "Destructive operations=$DESTRUCTIVE" "Compose files=$COMPOSE" "Secrets=$SECRETS"; do
+            name=${check%=*} outcome=${check#*=}
+            case "$name:$outcome:$RUN_COMPOSE" in
+              *:success:*) line="passed" ;;
+              "Compose files:skipped:false") line="not asked" ;;
+              *:failure:*) line="FAILED (red or could not check, see its step)"; red=1 ;;
+              *) line="DID NOT RUN (${outcome:-no result})"; red=1 ;;
+            esac
+            echo "- $name: $line" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$red"
 
   semgrep:
     name: SAST
@@ -100,5 +140,4 @@ jobs:
     with:
       runner: ${{ inputs.runner }}
     secrets:
-      PLATFORM_TOKEN: ${{ secrets.PLATFORM_TOKEN }}
       semgrep_app_token: ${{ secrets.SEMGREP_APP_TOKEN }}
