@@ -1,6 +1,6 @@
 # Four roles
 
-Owner-approved 2026-12-14; changes approved 12-15, 12-17, 12-19, 12-22. Mechanics: [handoff.md](handoff.md).
+Owner-approved 2026-12-14; changes approved 12-15, 12-17, 12-19, 12-22, 12-26. Mechanics: [handoff.md](handoff.md).
 ## Everyone
 1. **Size decides the process.** Risky work is login, access, deleting data, money, secrets or production. A small fix outside that list needs one agent, and no page or brief. Other work needs a director, staff engineer, builder and reviewer. Risky work of any size gets the staff engineer's read, the owner's go, a reviewed brief and a fresh reviewer at the end. A repo's "Roles and steps" section can add roles and steps; they hold under a director too.
 2. **Who changes what.** Only the director changes the brief or the checks. After building starts, a change is a new brief version, which the builder confirms. Only the owner changes the goal or an earlier owner decision, and approves pushes and merges. One approval may cover pull requests the director names in advance, each merged only when all its checks pass; any deviation (a failing check, an extra commit or pull request, different content) goes back to the owner first. Live changes, deploys and messages keep their own approval.
