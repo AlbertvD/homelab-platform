@@ -141,6 +141,7 @@ push run. A manual start has nothing to compare with, so its summary lists no ch
   `root` (default `.`) is the folder holding `package.json` and the lockfile (`projects` and `paths` stay repo-relative;
   a link or a way out of the repo is exit 2). `bun.lock` installs with bun, else `package-lock.json` with `npm ci` (the
   pinned node's npm), both `--ignore-scripts`. Both files: `bun.lock` wins at the repo root, a set `root` is exit 2.
+  An `npm-shrinkwrap.json` there is exit 2, alone or beside another lockfile (npm would prefer it).
 - `checks.rules` (C8) is **optional** (absent = off, "not configured"; a branch cannot switch it on or off for itself,
   the policy comes from the default branch). Only `mode` (`enforce` or `off`) and, for `off`, `reason`. Opting in
   means the repo has installed the rule files (next section).

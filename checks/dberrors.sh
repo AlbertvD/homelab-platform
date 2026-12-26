@@ -44,6 +44,7 @@ main() {
     check_fix "git rm -r --cached the node_modules folder and add it to .gitignore"; exit 1; fi
   find "$REPO" -name .git -prune -o -name node_modules -type d -prune -exec rm -rf {} + 2>/dev/null
   # which lockfile: bun.lock as before; else package-lock.json with the pinned node's own npm. In a set root, both = no guess.
+  [ ! -f "$APP/npm-shrinkwrap.json" ] || check_stop "npm-shrinkwrap.json in $SUB: npm would install from it, not from the lockfile; remove it or rename it to package-lock.json"
   if [ -f "$APP/bun.lock" ] || [ -f "$APP/bun.lockb" ]; then
     [ "$SUB" = . ] || [ ! -f "$APP/package-lock.json" ] || check_stop "both bun.lock and package-lock.json in $SUB: cannot tell which one ships, keep one"
     PM=bun; INSTALL=(bun install --frozen-lockfile --ignore-scripts)

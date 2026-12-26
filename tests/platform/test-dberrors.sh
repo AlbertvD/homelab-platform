@@ -652,6 +652,23 @@ run "root that does not exist -> 2" 2 "not a folder of this repo" "$R" "$(rcfg n
 mksub linked tpl bun.lock; echo "$CLEAN" | P 01; ln -s web "$R/alias"; mkdir -p "$T/outside"; ln -s "$T/outside" "$R/out"; commit "$R"
 run "root that is a link -> 2" 2 "not a folder of this repo" "$R" "$(rcfg alias)"
 run "root that links outside the repo -> 2" 2 "not a folder of this repo" "$R" "$(rcfg out)"
+mksub wrap tpl-npm package-lock.json; mv "$d/package-lock.json" "$d/npm-shrinkwrap.json"; echo "$CLEAN" | P 01; commit "$R"
+run "npm-shrinkwrap.json on its own -> 2" 2 "npm-shrinkwrap.json in web" "$R" "$(rcfg web)"
+for k in "npm tpl-npm package-lock.json" "bun tpl bun.lock"; do
+  read -r n tpl lock <<<"$k"
+  mksub "wrap-$n" "$tpl" "$lock"; cp "$T/tpl-npm/package-lock.json" "$d/npm-shrinkwrap.json"; echo "$CLEAN" | P 01; commit "$R"
+  run "npm-shrinkwrap.json beside $lock -> 2" 2 "npm-shrinkwrap.json in web" "$R" "$(rcfg web)"
+done
+# a PR may not run its own code during the install: an install script, or its own "git" named in its .npmrc
+# (npm calls git for a git dependency). --ignore-scripts stops the first, --git=/usr/bin/git the second.
+GD=$(mkrepo gitdep); printf '{"name":"gitdep","version":"1.0.0"}\n' > "$GD/package.json"; commit "$GD"
+mksub hostile tpl-npm package-lock.json; echo "$CLEAN" | P 01
+printf '{"name":"fx","private":true,"scripts":{"preinstall":"echo script >> %s"},"devDependencies":{"typescript":"%s","@supabase/supabase-js":"%s","gitdep":"git+file://%s"}}\n' "$T/pr-ran" "$TS_VER" "$SB_VER" "$GD" > "$d/package.json"
+( cd "$d" && env -i PATH="$(dirname "$NODEBIN"):/usr/bin:/bin" HOME="$T/bunhome" "$NODEBIN" "$(dirname "$NODEBIN")/../lib/node_modules/npm/bin/npm-cli.js" install --package-lock-only --ignore-scripts >/dev/null 2>&1 ) || { echo "cannot create the git-dependency lockfile"; exit 2; }
+printf '#!/bin/sh\necho git >> %s\nexec /usr/bin/git "$@"\n' "$T/pr-ran" > "$d/own-git"; chmod +x "$d/own-git"
+printf 'git=%s\n' "$d/own-git" > "$d/.npmrc"; commit "$R"
+run "a PR with its own .npmrc and a git dependency installs and passes" 0 "PASS" "$R" "$(rcfg web)"
+[ ! -e "$T/pr-ran" ] && ok "the install ran none of the PR's code" || bad "the install ran the PR's code: $(sort -u "$T/pr-ran" | tr '\n' ' ')"
 for bad_root in .. /tmp web/ -x web/../..; do
   vc "root '$bad_root' -> 2" 2 "root must be" "{\"mode\":\"enforce\",\"root\":\"$bad_root\",\"projects\":[\"tsconfig.json\"],\"paths\":[\"src/**\"]}"
 done
