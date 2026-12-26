@@ -34,22 +34,31 @@ main() {
   NODE=$(bash "$CHECKS_DIR/fetch-tool.sh" node "$FETCHDIR") || exit 2
   BUN=$(bash "$CHECKS_DIR/fetch-tool.sh" bun "$FETCHDIR") || exit 2
   mkdir -p "$TOOLDIR/bin" "$TOOLDIR/home"; ln -s "$NODE" "$TOOLDIR/bin/node"; ln -s "$BUN" "$TOOLDIR/bin/bun"; ln -s "$BUN" "$TOOLDIR/bin/bunx"
-  run() { ( cd "$REPO" && /usr/bin/env -i PATH="$TOOLDIR/bin:/usr/bin:/bin" HOME="$TOOLDIR/home" LANG=C CI=1 TMPDIR="$TOOLDIR" "$@" </dev/null ); }
+  SUB=$(cfg_get root); APP="$REPO"; REAL="$(cd "$REPO" && pwd -P)"
+  [ "$SUB" = . ] || { APP="$REPO/$SUB"; REAL="$REAL/$SUB"; }
+  [ -d "$APP" ] && [ "$(cd "$APP" && pwd -P)" = "$REAL" ] || check_stop "checks.dberrors.root '$SUB' is not a folder of this repo (a link does not count)"
+  run() { ( cd "$APP" && /usr/bin/env -i PATH="$TOOLDIR/bin:/usr/bin:/bin" HOME="$TOOLDIR/home" LANG=C CI=1 TMPDIR="$TOOLDIR" "$@" </dev/null ); }
 
   TRACKED=$(clean_env git -C "$REPO" ls-files -z | tr '\0' '\n' | grep -E '(^|/)node_modules(/|$)' | head -5 || true)
   if [ -n "$TRACKED" ]; then check_fail "tracked node_modules in the repo:"; printf '%s\n' "$TRACKED" | sed 's/^/  /' >&2
     check_fix "git rm -r --cached the node_modules folder and add it to .gitignore"; exit 1; fi
   find "$REPO" -name .git -prune -o -name node_modules -type d -prune -exec rm -rf {} + 2>/dev/null
-  [ -f "$REPO/bun.lock" ] || [ -f "$REPO/bun.lockb" ] || check_stop "no bun.lock: C6 needs a frozen install"
-  if ! run bun install --frozen-lockfile --ignore-scripts >"$TOOLDIR/install.log" 2>&1; then
+  # which lockfile: bun.lock as before; else package-lock.json with the pinned node's own npm. In a set root, both = no guess.
+  if [ -f "$APP/bun.lock" ] || [ -f "$APP/bun.lockb" ]; then
+    [ "$SUB" = . ] || [ ! -f "$APP/package-lock.json" ] || check_stop "both bun.lock and package-lock.json in $SUB: cannot tell which one ships, keep one"
+    PM=bun; INSTALL=(bun install --frozen-lockfile --ignore-scripts)
+  elif [ -f "$APP/package-lock.json" ]; then
+    PM=npm; INSTALL=(node "$(dirname "$NODE")/../lib/node_modules/npm/bin/npm-cli.js" ci --ignore-scripts --no-audit --no-fund --git=/usr/bin/git)
+  else check_stop "no bun.lock or package-lock.json in $SUB: C6 needs a frozen install"; fi
+  if ! run "${INSTALL[@]}" >"$TOOLDIR/install.log" 2>&1; then
     tail -15 "$TOOLDIR/install.log" >&2
-    check_fail "bun install --frozen-lockfile failed"; check_fix "lockfile out of date: run bun install and commit bun.lock"; exit 1; fi
-  echo "installed: bun $(run bun --version), node $(run node --version)"
-  [ -f "$REPO/node_modules/typescript/lib/typescript.js" ] || check_stop "typescript is not installed by the repo's lockfile (C6 reads types with it)"
+    check_fail "frozen install with $PM failed"; check_fix "lockfile out of date: run $PM install and commit the lockfile"; exit 1; fi
+  echo "installed with $PM in $SUB: node $(run node --version)"
+  [ -f "$APP/node_modules/typescript/lib/typescript.js" ] || check_stop "typescript is not installed by the repo's lockfile (C6 reads types with it)"
 
   # the analyser: the only thing in this job that runs code from the repo's lockfile (typescript), and the last
   ANALYSIS="$TOOLDIR/analysis.json"
-  args=("$REPO" "$ANALYSIS" "--handlers=$HANDLERS" "--notifiers=$NOTIFIERS"); for p in "${PROJ_ARR[@]}"; do args+=("$p"); done
+  args=("$REPO" "$ANALYSIS" "--root=$SUB" "--handlers=$HANDLERS" "--notifiers=$NOTIFIERS"); for p in "${PROJ_ARR[@]}"; do args+=("$p"); done
   if ! run node "$CHECKS_DIR/dberrors.cjs" "${args[@]}" >"$TOOLDIR/node.log" 2>&1; then
     tail -20 "$TOOLDIR/node.log" >&2; check_stop "the analyser failed (see above)"; fi
   [ -f "$ANALYSIS" ] || check_stop "the analyser wrote no result"

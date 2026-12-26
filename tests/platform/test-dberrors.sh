@@ -623,4 +623,37 @@ p=$(mkpol vabs "$CFG_ALL"); out=$(VC "$p"); rc=$?
 out=$(VC "$p" --github-output); [ "$(printf '%s\n' "$out" | tail -3 | head -1)" = "run_dberrors=false" ] && ok "--github-output has run_dberrors before run_rules" || bad "--github-output: $out"
 out=$(VC "$(mkpol vblk "$(dcfg)")" --block); printf '%s' "$out" | grep -qi "database errors" && ok "--block names C6 when it is on" || { bad "--block"; echo "$out"; }
 
+echo "== C6 checks.dberrors.root: the package in a subfolder, bun.lock or package-lock.json"
+NODEBIN="$(bash "$CHECKS/fetch-tool.sh" node "$T/tools")" || { echo "cannot fetch the pinned node"; exit 2; }
+mkdir -p "$T/tpl-npm"; cp "$T/tpl/package.json" "$T/tpl-npm/"
+( cd "$T/tpl-npm" && env -i PATH="$(dirname "$NODEBIN"):/usr/bin:/bin" HOME="$T/bunhome" "$NODEBIN" "$(dirname "$NODEBIN")/../lib/node_modules/npm/bin/npm-cli.js" install --package-lock-only --ignore-scripts >/dev/null 2>&1 ) || { echo "cannot create the package-lock fixture"; exit 2; }
+# mksub <name> <template> <lockfile> -> repo $R with the package in web/; $d is web/ so that P plants there
+mksub() { R=$(mkrepo "$1"); printf 'node_modules\n' > "$R/.gitignore"; d="$R/web"; mkdir -p "$d/src"
+  cp "$T/$2/package.json" "$T/$2/$3" "$d/"; printf '%s\n' "$TSC_PLAIN" > "$d/tsconfig.json"; printf '%s\n' "$DB_TS" > "$d/src/db.ts"; }
+# rcfg <root>
+rcfg() { printf '{"version":1,"checks":{"secrets":{"mode":"enforce"},"destructive":{"mode":"enforce"},"build":{"mode":"off","reason":"x"},"dberrors":{"mode":"enforce","root":"%s","projects":["web/tsconfig.json"],"paths":["web/src/**"]}}}' "$1"; }
+PLANT="  await supabase.from('t').delete();"
+CLEAN="  const { error } = await supabase.from('t').delete(); if (error) throw error;"
+for k in "bun tpl bun.lock" "npm tpl-npm package-lock.json"; do
+  read -r n tpl lock <<<"$k"
+  mksub "sub-$n" "$tpl" "$lock"; echo "$PLANT" | P 01; commit "$R"
+  run "root with $lock: the planted mistake is found, path repo-relative" 1 "web/src/p01.ts:3: \[bare-await\]" "$R" "$(rcfg web)"
+  mksub "ok-$n" "$tpl" "$lock"; echo "$CLEAN" | P 01; commit "$R"
+  run "root with $lock: a clean repo passes" 0 "PASS: .*sites: 1 " "$R" "$(rcfg web)"
+done
+mksub stale tpl-npm package-lock.json; echo "$CLEAN" | P 01
+printf '{"name":"fx","private":true,"devDependencies":{"typescript":"5.6.2","@supabase/supabase-js":"%s"}}\n' "$SB_VER" > "$d/package.json"; commit "$R"
+run "package-lock.json out of date -> 1" 1 "lockfile out of date" "$R" "$(rcfg web)"
+mksub both tpl bun.lock; cp "$T/tpl-npm/package-lock.json" "$d/"; echo "$CLEAN" | P 01; commit "$R"
+run "both lockfiles in a root -> 2" 2 "both bun.lock and package-lock.json" "$R" "$(rcfg web)"
+mksub bare tpl bun.lock; rm "$d/bun.lock"; echo "$CLEAN" | P 01; commit "$R"
+run "no lockfile in root -> 2" 2 "no bun.lock or package-lock.json" "$R" "$(rcfg web)"
+run "root that does not exist -> 2" 2 "not a folder of this repo" "$R" "$(rcfg nope)"
+mksub linked tpl bun.lock; echo "$CLEAN" | P 01; ln -s web "$R/alias"; mkdir -p "$T/outside"; ln -s "$T/outside" "$R/out"; commit "$R"
+run "root that is a link -> 2" 2 "not a folder of this repo" "$R" "$(rcfg alias)"
+run "root that links outside the repo -> 2" 2 "not a folder of this repo" "$R" "$(rcfg out)"
+for bad_root in .. /tmp web/ -x web/../..; do
+  vc "root '$bad_root' -> 2" 2 "root must be" "{\"mode\":\"enforce\",\"root\":\"$bad_root\",\"projects\":[\"tsconfig.json\"],\"paths\":[\"src/**\"]}"
+done
+
 summary "test-dberrors"

@@ -23,12 +23,12 @@ const path = require('path'), fs = require('fs'), { createRequire } = require('m
 
 const argv = process.argv.slice(2)
 const repo = path.resolve(argv[0]), outFile = argv[1]
-let handlers = [], notifiers = []
+let handlers = [], notifiers = [], root = '.'
 const cfgs = []
-for (const a of argv.slice(2)) { if (a.startsWith('--handlers=')) handlers = JSON.parse(a.slice(11)); else if (a.startsWith('--notifiers=')) notifiers = JSON.parse(a.slice(12)); else cfgs.push(a) }
+for (const a of argv.slice(2)) { if (a.startsWith('--handlers=')) handlers = JSON.parse(a.slice(11)); else if (a.startsWith('--notifiers=')) notifiers = JSON.parse(a.slice(12)); else if (a.startsWith('--root=')) root = a.slice(7); else cfgs.push(a) }
 function fatal(msg) { fs.writeFileSync(outFile, JSON.stringify({ fatal: msg })); process.exit(0) }
 let ts
-try { ts = createRequire(path.join(repo, 'x.js'))('typescript') } catch (e) { fatal('typescript could not be loaded from ' + repo + '/node_modules: ' + e.message) }
+try { ts = createRequire(path.join(repo, root, 'x.js'))('typescript') } catch (e) { fatal('typescript could not be loaded from ' + path.join(repo, root, 'node_modules') + ': ' + e.message) }
 
 const SB = /node_modules\/@supabase\/([a-z-]+)\//
 const out = { fatal: null, tsVersion: ts.version, sbPackages: {}, projects: [], files: [], sites: [] }

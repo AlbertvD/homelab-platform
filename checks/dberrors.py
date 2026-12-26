@@ -115,7 +115,7 @@ def main():
     print(LIMITS)
     if res.get("fatal"):
         print(f"COULD NOT CHECK: {res['fatal']}", file=sys.stderr); return 2
-    print(f"typescript {res['tsVersion']} at {repo}/node_modules/typescript (from the repo's lockfile; install scripts are not run)")
+    print(f"typescript {res['tsVersion']} at {os.path.normpath(os.path.join(repo, cfg.get('root', '.'), 'node_modules/typescript'))} (from the repo's lockfile; install scripts are not run)")
     sb = res["sbPackages"]
     if not sb:
         print("COULD NOT CHECK: no @supabase types were found in any program (is @supabase/supabase-js installed, and does a configured project import it?); this is not '0 drops'", file=sys.stderr)
