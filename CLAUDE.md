@@ -1,5 +1,7 @@
 # Homelab Platform: CLAUDE.md
 
+Also read at the start of every session: @AGENTS.md
+
 ## Project Purpose
 This is a standalone repository providing shared CI/CD workflows and safety evaluations for all homelab projects.
 

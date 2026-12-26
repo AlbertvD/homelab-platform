@@ -5,7 +5,8 @@ The rules are in [roles.md](roles.md) and apply in full. This page is only the m
 ## Who and where
 - Three agents in Herdr panes, named `director`, `builder`, `reviewer`. The owner talks to the director.
 - The staff engineer is not a pane: the director runs it as a helper (subagent) from `.claude/agents/staff-engineer.md`.
-- That role file is found only by sessions in homelab-platform; the installer does not copy it.
+- The extra roles a repo's "Roles and steps" section names (`data-architect.md`, `designer.md`) are run the same way, unless that repo has its own.
+- These role files are found only by sessions in homelab-platform; the installer does not copy them.
 - One folder per project for the work, called HANDOFF below, outside the code and out of any public repo if it holds private details:
   `briefs/` (director writes), `reports/` (builder), `reviews/` (reviewer), `logs/` (director; one `tasks.md` row per task).
 - Skeletons for each file are in `templates/handoff/`. Code changes happen in one worktree per task: `scripts/worktree.sh new <repo-dir> <task>`.

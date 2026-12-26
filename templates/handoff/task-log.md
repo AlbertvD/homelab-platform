@@ -1,4 +1,4 @@
-# Record per task (roles rule 14)
+# Record per task
 
 One line per task, written when it goes live. Fault: brief, code or facts, and whose (director, builder, reviewer). Cost: the figure in the builder's and reviewer's panes at the end of the task.
 
