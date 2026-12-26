@@ -12,6 +12,12 @@ This repo is the shared platform: reusable workflows, evals and the rules for wo
 - Reuse and size rules, always loaded: `templates/rules/lean.md` (`.claude/rules/lean.md` is a link to it).
 - App-repo version of this file: `templates/AGENTS.md`.
 
+## Roles and steps
+- No extra role. The reviewer proves that each new or changed check can go red (`REVIEW.md` §4).
+- Never skipped: `make test-platform` before every commit; a new check or workflow is tried on one consuming repo first (`docs/gate.md`, "Connect an app repo").
+- Live: a merge changes nothing in other repos; each gets it when it raises its pin, in its own PR. Role files and skills are the exception: links follow the main checkout (`docs/guidance/handoff.md`, "Who and where").
+- Under a director, `docs/guidance/roles.md` wins over this file. On its own a session follows this file, and risky work still needs the owner's go.
+
 ## Keep it public-safe
 This repo is public. Names of private apps, internal addresses, people and open security problems stay out of code, comments and commit messages.
 

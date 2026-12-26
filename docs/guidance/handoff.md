@@ -5,7 +5,9 @@ The rules are in [roles.md](roles.md) and apply in full. This page is only the m
 ## Who and where
 - Three agents in Herdr panes, named `director`, `builder`, `reviewer`. The owner talks to the director.
 - The staff engineer is not a pane: the director runs it as a helper (subagent) from `.claude/agents/staff-engineer.md`.
-- That role file is found only by sessions in homelab-platform; the installer does not copy it.
+- A repo's "Roles and steps" section may name an extra role (`data-architect`, `designer`): run it the same way. A repo's own file of that name wins.
+- Outside this repo, role files and skills load through links, not copies, into the main checkout on each machine (`ln -s`): `~/.claude/agents/<name>.md` to `.claude/agents/<name>.md` here for `staff-engineer`, `data-architect` and `designer`, and `~/.claude/skills/live-db-change` to `skills/live-db-change`. The installer makes no links.
+- A link shows what that checkout holds. The director pulls on dev and the Mac right after each merge (`git -C ~/home/homelab-platform pull --ff-only`). Before running a helper, `git -C ~/home/homelab-platform fetch -q && git -C ~/home/homelab-platform diff --stat HEAD origin/main -- .claude/agents skills` must print nothing. Start a new session to be sure of the new text.
 - One folder per project for the work, called HANDOFF below, outside the code and out of any public repo if it holds private details:
   `briefs/` (director writes), `reports/` (builder), `reviews/` (reviewer), `logs/` (director; one `tasks.md` row per task).
 - Skeletons for each file are in `templates/handoff/`. Code changes happen in one worktree per task: `scripts/worktree.sh new <repo-dir> <task>`.
