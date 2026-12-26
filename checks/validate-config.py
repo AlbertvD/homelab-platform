@@ -20,7 +20,7 @@ CHECKS = {
     "destructive": {"mode", "reason", "paths", "exclude"},
     "build": {"mode", "reason", "commands", "projects", "not_projects", "node", "bun", "tests"},
     "controls": {"mode", "reason", "paths", "exclude", "replacements"},
-    "dberrors": {"mode", "reason", "projects", "paths", "exclude", "handlers", "notifiers"},
+    "dberrors": {"mode", "reason", "root", "projects", "paths", "exclude", "handlers", "notifiers"},
     "rules": {"mode", "reason"},
     "access": {"mode", "reason", "schemas", "migrations", "twice_from", "known"},
 }
@@ -137,6 +137,10 @@ def effective(cfg):
             out["exclude"] = reasoned(c.get("exclude", []), w + ".exclude", "glob")
             out["handlers"] = str_list(c.get("handlers", []), w + ".handlers")
             out["notifiers"] = reasoned(c.get("notifiers", []), w + ".notifiers", "name")
+            r = c.get("root", ".")
+            if not nonempty_str(r) or r.startswith(("-", "/")) or r != os.path.normpath(r) or ".." in r.split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+", r):
+                err(f"{w}.root must be a plain folder path inside the repo (default '.'; no leading '-' or '/', no '..', no trailing '/')")
+            else: out["root"] = r
         if name == "access":
             if "schemas" in c:
                 out["schemas"] = str_list(c["schemas"], w + ".schemas", 1)

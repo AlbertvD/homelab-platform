@@ -18,7 +18,7 @@ and the job is red.
 | C1 secrets | `secrets` | gitleaks over the full history, the platform's rules plus five extra key shapes |
 | C2 destructive operations | `destructive` | scans the current content of configured paths for `DROP TABLE`, `rm -rf /`, force pushes and the like |
 | C5 typecheck, tests, build | `build` | the lockfile's TypeScript, then the configured commands, with node and bun fetched and verified |
-| C6 database errors may not be ignored | `dberrors` | the repo's own TypeScript reads the types of `@supabase/*` and judges every database result: its `error` must be handled (see "C6" below). Own job: pinned node and bun, frozen `--ignore-scripts` install, no repo command |
+| C6 database errors may not be ignored | `dberrors` | the repo's own TypeScript reads the types of `@supabase/*` and judges every database result: its `error` must be handled (see "C6" below). Own job: pinned node and bun, frozen `--ignore-scripts` install (bun or npm, see `root` below), no repo command |
 | C7 controls come from the component library | `controls` | scans the current content of configured paths for hand-built controls (`<button>`, `<input>`, `<select>`, `<textarea>`, a handler or `role="button"` on another lowercase tag, `createElement` of those, any `.jsx`) |
 | C3 database access | `access` | the repo's migrations are applied to a throwaway Postgres 15 (a pinned build, started as the job user on a unix socket: no Docker, no sudo) and the **applied end state** is judged from the catalog: RLS, policies, grants to `anon`/PUBLIC, `SECURITY DEFINER`, views, public storage buckets (see "C3" below) |
 | C8 rules equal the platform's | `rules` | only for a repo that opts in (`checks.rules`): `.claude/rules/platform/` holds exactly the platform's `templates/rules` at the gate's own commit, as committed files (see "C8" below). Reads git objects only: no repo code, no tool fetch |
@@ -138,6 +138,10 @@ push run. A manual start has nothing to compare with, so its summary lists no ch
   the run. `handlers` (optional) lists function names that may receive a result and are trusted to handle it.
   `notifiers` (optional, default none) lists call names that tell the user (`[{"name": "toast", "reason": "..."}]`,
   each with a reason, printed in the run): a call to one inside an `if (error)` branch counts as handling it.
+  `root` (default `.`) is the folder holding `package.json` and the lockfile (`projects` and `paths` stay repo-relative;
+  a link or a way out of the repo is exit 2). `bun.lock` installs with bun, else `package-lock.json` with `npm ci` (the
+  pinned node's npm), both `--ignore-scripts`. Both files: `bun.lock` wins at the repo root, a set `root` is exit 2.
+  An `npm-shrinkwrap.json` there is exit 2, alone or beside another lockfile (npm would prefer it).
 - `checks.rules` (C8) is **optional** (absent = off, "not configured"; a branch cannot switch it on or off for itself,
   the policy comes from the default branch). Only `mode` (`enforce` or `off`) and, for `off`, `reason`. Opting in
   means the repo has installed the rule files (next section).
