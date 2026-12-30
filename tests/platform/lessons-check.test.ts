@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const PLATFORM = join(import.meta.dir, "..", "..");
-const ENTRY = `cd "${PLATFORM}" && "${process.execPath}" hooks/lessons-check.ts`;
+const ENTRY = `cd "${PLATFORM}" && unset BUN_CONFIG_VERBOSE_FETCH && "${process.execPath}" hooks/lessons-check.ts`;
 const KEY = "fixture-key-000";
 const MARKER = "zanzibarmarker";
 const base = realpathSync(mkdtempSync(join(tmpdir(), "lessons-")));
@@ -47,10 +47,7 @@ beforeEach(() => {
 	rmSync(join(home, ".cache"), { recursive: true, force: true });
 	configure(server.url.href);
 });
-afterAll(() => {
-	server.stop(true);
-	rmSync(base, { recursive: true, force: true });
-});
+afterAll(() => (server.stop(true), rmSync(base, { recursive: true, force: true })));
 
 async function run(prompt: string, cwd = repo, extra: Record<string, string> = {}, command = ENTRY) {
 	const p = Bun.spawn(["sh", "-c", command], {
@@ -82,9 +79,24 @@ test("app prompt: repo name plus topic words, no stack; the prompt itself stays 
 	expect(out).toContain("known guardrail");
 });
 
-test("a server name alone searches that stack", async () => {
+test("a server name: its stack alone or with server topics, no filter with any other topic", async () => {
 	await run("have a look at demo-proxy");
-	expect(args()).toEqual([{ stack: "demo-proxy", limit: 3, format: "json" }]);
+	await run("css on demo-proxy after the deploy");
+	expect(args()[0]).toEqual({ stack: "demo-proxy", limit: 3, format: "json" });
+	expect(args()[1]).toEqual({ query: "demo-proxy styling css deploy", limit: 3, format: "json" });
+});
+
+test.each([
+	["the compose file is wrong", "container"],
+	["inloggen lukt niet meer", "login sign-in"],
+	["de testen falen", "tests"],
+	["there is a failing test", "tests"],
+	["maak een nieuwe tabel", "database migration"],
+	["wie heeft toegangsrechten", "row level security policy"],
+	["het certificaat is verlopen", "certificate"],
+])("topic: %s", async (prompt, words) => {
+	await run(prompt);
+	expect(args()[0]?.query).toBe(`demo-app ${words}`);
 });
 
 test("a worktree counts as its repo", async () => {
@@ -101,6 +113,7 @@ test("the same lesson is shown once per session", async () => {
 
 test.each([
 	["small talk", "thanks, that looks good, go on with the next one", repo, {}],
+	["everyday words", "compose a message about the wifi password, which style or layout? test it first", repo, {}],
 	["a slash command", "/clear the tests", repo, {}],
 	["a task notification", "<task-notification>tests failed</task-notification>", repo, {}],
 	["a repo outside ~/home", "fix the css", outside, {}],
@@ -111,7 +124,8 @@ test.each([
 	expect(sent).toEqual([]);
 });
 
-test("silent without configuration", async () => {
+test("silent without configuration; BUN_CONFIG_VERBOSE_FETCH prints no key", async () => {
+	expect(await run("fix the css", repo, { BUN_CONFIG_VERBOSE_FETCH: "curl" })).toContain("known lesson");
 	rmSync(join(home, ".claude.json"));
 	expect(await run("fix the css")).toBe("");
 });

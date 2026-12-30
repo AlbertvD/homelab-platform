@@ -3,7 +3,7 @@
  *
  * One user-level entry per machine covers every repo. Start it from this checkout, never from
  * the session's folder, so that folder's bunfig.toml and .env are not loaded:
- *   cd <platform checkout> && bun hooks/lessons-check.ts
+ *   cd <platform checkout> && unset BUN_CONFIG_VERBOSE_FETCH && bun hooks/lessons-check.ts
  *
  * The prompt never leaves the machine. Sent are only: the repo's name, a recognised server name
  * and topic words from the list below. Runs only in git repos under ~/home/.
@@ -23,18 +23,20 @@ const TIMEOUT_MS = 3000;
 
 /** [words sent to the server, what in a prompt selects them] */
 const TOPICS: ReadonlyArray<readonly [string, RegExp]> = [
-	["row level security policy", /\brls\b|\brow[ -]level security\b|\bpolic(y|ies)\b|\baccess rules?\b/i],
-	["database migration", /\bmigrat\w*|\bdatabase\b|\bsupabase\b|\bpostgres\b|\bsql\b/i],
-	["login sign-in", /\b(log[ -]?in|sign[ -]?in|auth\w*|password)\b/i],
+	["row level security policy", /\brls\b|\brow[ -]level security\b|\bpolic(y|ies)\b|\baccess rules?\b|\btoegang(srechten)?\b/i],
+	["database migration", /\bmigrat\w*|\bdatabase\b|\bsupabase\b|\bpostgres\b|\bsql\b|\btabel\b/i],
+	["login sign-in", /\b(log[ -]?in|sign[ -]?in|inloggen|auth\w*)\b/i],
 	["routing", /\b(route[sdr]?|routing|redirects?)\b/i],
-	["styling css", /\b(css|styles?|styling|tailwind|layout|dark mode)\b/i],
-	["tests", /\b(tests?|testing|playwright|vitest)\b/i],
+	["styling css", /\b(css|styling|tailwind|dark mode)\b/i],
+	["tests", /\b(tests|testing|testen|playwright|vitest|failing test|test (is )?failing)\b/i],
 	["ci workflow", /\bci\b|\bworkflows?\b|\bgithub actions\b|\bpipeline\b/i],
 	["deploy", /\b(re)?deploy\w*|\brollback\b|\brebuild\b/i],
-	["certificate", /\bcert(s|ificates?)?\b|\btls\b|\bacme\b/i],
+	["certificate", /\bcert(s|ificates?)?\b|\bcertificaat\b|\btls\b|\bacme\b/i],
 	["dns", /\bdns\b/i],
-	["container", /\bcontainers?\b|\bdocker\b|\bcompose\b|\bhealthcheck\b/i],
+	["container", /\bcontainers?\b|\bdocker\b|\bhealthcheck\b|\bcompose[ -]?(file|ya?ml)\b|\bcompose\.ya?ml\b/i],
 ];
+/** Topics about running a server: only with these (or none) is a search limited to the server's own stack. */
+const SERVER_TOPICS = ["deploy", "certificate", "dns", "container"];
 
 interface Lesson {
 	id: string;
@@ -152,17 +154,18 @@ async function main(): Promise<void> {
 	if (!repo) return;
 
 	const stack = serverName(text);
-	const words = TOPICS.filter(([, re]) => re.test(text)).map(([w]) => w).join(" ");
-	if (!stack && !words) return;
+	const topics = TOPICS.filter(([, re]) => re.test(text)).map(([w]) => w);
+	if (!stack && topics.length === 0) return;
 	const cfg = config();
 	if (!cfg) return;
 
-	const query = stack ? words : `${repo} ${words}`;
-	const found = await search(cfg, { ...(stack && { stack }), ...(query && { query }), limit: MAX_LESSONS, format: "json" });
+	const only = stack && topics.every((t) => SERVER_TOPICS.includes(t)) ? stack : undefined;
+	const query = [...(only ? [] : [stack ?? repo]), ...topics].join(" ");
+	const found = await search(cfg, { ...(only && { stack: only }), ...(query && { query }), limit: MAX_LESSONS, format: "json" });
 	if (!found) return say("OpenBrain lessons search failed. That does not mean there are none: search by hand.");
 	if (found.length === 0) {
 		// Without a stack filter the server matches nearly anything, so nothing at all is odd.
-		if (!stack) say("OpenBrain lessons: search gave nothing, it may be broken. Search by hand.");
+		if (!only) say("OpenBrain lessons: search gave nothing, it may be broken. Search by hand.");
 		return;
 	}
 	const fresh = unseen(String(input.session_id ?? ""), found);
