@@ -2,14 +2,15 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "packageRules": [
     {
-      "description": "checks/semgrep-requirements.txt is semgrep's generated lock: its other packages move only with semgrep (checks/update-tools.sh)",
+      "description": "checks/semgrep-requirements.txt is semgrep's generated lock: its other packages move only with semgrep. A security fix in one of them comes with a semgrep update or by hand (checks/update-tools.sh)",
       "matchFileNames": ["checks/semgrep-requirements.txt"],
       "matchPackageNames": ["!semgrep"],
       "enabled": false
     },
     {
-      "description": "the lock and the semgrep wheel are for one Python version: python-version is raised by hand",
+      "description": "the lock and the semgrep wheel are for one Python version: python-version in the two workflows that install it is raised by hand",
       "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/platform-ci.yml", ".github/workflows/semgrep.yml"],
       "matchDepTypes": ["uses-with"],
       "matchDepNames": ["python"],
       "enabled": false
