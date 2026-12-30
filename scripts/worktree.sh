@@ -7,6 +7,8 @@
 # new:    fetches origin, then branches from [base] (default: origin/<default branch>).
 #         Refuses when the folder or the branch already exists.
 # remove: refuses unless the branch is merged into origin's default branch and the folder is clean.
+#         Also refuses when the folder holds ignored files that no install or build makes again (anything outside
+#         node_modules, dist and caches): they would go with the folder. Move or delete them yourself.
 #         "Merged" is checked two ways, and the output says which one held:
 #           ancestor  the branch tip is in the default branch's history (merge or rebase)
 #           tree      merging the branch into the default branch changes nothing (squash merge)
@@ -15,7 +17,7 @@
 set -euo pipefail
 
 die() { echo "worktree: $*" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
 cmd="$1"; shift
@@ -25,6 +27,9 @@ repo="${1%/}"; task="$2"
 repo="$(cd "$repo" && pwd -P)"
 wt_root="$repo-worktrees"
 wt="$wt_root/$task"
+
+# ignored paths that an install or a build makes again
+REMADE='(^|/)(node_modules|dist|\.cache|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.vite|\.turbo)(/|$)|\.(tsbuildinfo|pyc)$|(^|/)\.eslintcache$'
 
 # git against the repo, whatever the caller's GIT_* variables say
 g() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$repo" "$@"; }
@@ -61,6 +66,15 @@ case "$cmd" in
     [ "$branch" != "$default" ] || die "refusing: $wt is on the default branch"
     [ -z "$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$wt" status --porcelain)" ] \
       || die "refusing: worktree is not clean (uncommitted or untracked files in $wt)"
+    # status does not show ignored files, and 'worktree remove' deletes them without a word
+    ignored="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$wt" -c core.quotePath=false ls-files --others --ignored --exclude-standard)" \
+      || die "cannot list the ignored files in $wt"
+    kept="$(printf '%s' "$ignored" | grep -vE "$REMADE" || true)"
+    if [ -n "$kept" ]; then
+      echo "worktree: $(printf '%s\n' "$kept" | wc -l | tr -d ' ') ignored files in $wt would be deleted:" >&2
+      printf '%s\n' "$kept" | awk 'NR<=20 {print "  " $0}' >&2
+      die "refusing: keep what you need somewhere else, delete the rest, then run remove again"
+    fi
     g fetch --quiet origin || die "fetch failed"
     target="origin/$default"
     how=""
