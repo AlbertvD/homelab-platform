@@ -156,6 +156,15 @@ for name, when, how in [("kills itself on log", LOG, "kill -9 $$"), ("exits 128 
 expect("only the count's git fails, on a clean PR", run_job(pull_request([CLEAN]), "pull_request", compose=False, path=bad_git('*" --format=@@@%H "*', "exit 128")), ["secrets"])
 repo = new_repo(); put(repo, *CLEAN)
 expect("schedule: gitleaks' own git is killed", run_job(repo, "schedule", compose=False, path=bad_git(ITS_LOG, "kill -9 $$")), ["secrets"])
+# git dies after the newest commit: gitleaks has read one of the three, not none, and the secret is in the oldest
+real_git = shutil.which("git")
+half = run_job(pull_request([SECRET, CLEAN, ("b.txt", "y")]), "pull_request", compose=False, path=bad_git(ITS_LOG, f'{real_git} "$@" | head -n 28; kill -9 $$'))
+expect("gitleaks' own git is killed halfway", half, ["secrets"])
+check("  ...and it had read some commits, not none", re.search(r"gitleaks scanned .[12]. commits, git has 3 ", half[3]["secrets"]), half[3]["secrets"][-300:])
+# nothing to count (the push only deletes) and git complains: only the rule on gitleaks' ERR lines is left to see it
+repo = new_repo(); old = git(repo, "rev-parse", "HEAD"); git(repo, "rm", "-q", "README.md"); git(repo, "commit", "-qm", "delete")
+noisy = run_job(repo, "push", before=old, compose=False, path=bad_git(ITS_LOG, "echo 'error: something is wrong' >&2"))
+expect("gitleaks' own git complains and the counts agree", noisy, ["secrets"])
 repo = new_repo(); (repo / "bin").write_bytes(b"\0\1"); git(repo, "add", "bin"); git(repo, "commit", "-qm", "binary"); git(repo, "mv", "README.md", "é.md"); git(repo, "commit", "-qm", "rename"); put(repo, "é.txt", "y")
 expect("binary, rename and a non-ASCII name: the counts agree", run_job(repo, "schedule", compose=False))
 
