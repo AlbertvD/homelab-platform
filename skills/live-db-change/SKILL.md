@@ -9,6 +9,7 @@ description: Use before any change to a live database - a migration, a grant, a 
 
 The page is the product: one block per step, under each the exact answer to expect. Anything else: stop.
 
+0. **Lessons:** search the OpenBrain lessons, by stack and in plain words, and name what applies (ids, or the searches that found none).
 1. **Rehearse** on a database shaped like live (live's schema plus older migrations, made-up rows of every kind), never on live: forward, again, back, forward; `pg_dump` compared at each step. Once stopped halfway. Several migrations: all together, in live order.
 2. **Old app, new database:** try the app that runs now on the changed database, per role. Write down what fails until everyone has the new one.
 3. **Ask live, read only,** days before and from the machine that will do it: starting state, owner of each table, version that runs, whether its image can still be fetched. Show the owner the rows that will change.

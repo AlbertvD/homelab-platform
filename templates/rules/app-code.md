@@ -11,3 +11,6 @@ This file is a copy of the platform's rule file: do not edit it here (when `chec
 - A write that RLS refuses returns 0 rows and no error (OpenBrain lesson 9a3e1b4d). Select the rows back, or use a database function that raises. Not enforced.
 - A write in several steps goes in one database function, not in several client calls. Not enforced.
 - A route-level error boundary (one per route counts) plus global `unhandledrejection` and `error` handlers. Not enforced. This is why C6 accepts a throw: a thrown error is only visible if these exist.
+- The repo's own ADRs, architecture and design pages come first and win over the three lines here. Read them before adding a page or module. Not enforced.
+- Pages draw, modules know: queries and rules sit in a module, not in a page. Not enforced.
+- A module hides much behind a small front door. One that only passes on goes. Not enforced.

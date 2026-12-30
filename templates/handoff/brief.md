@@ -9,6 +9,7 @@ Version 1. <Which step of the plan this is.> Risk: <normal | risky, as roles rul
 **Size.** <Tasks, new lines, what keeps running. The current one: updated after every review round and new brief version; above the approved size it goes back to the owner (roles rule 5).>
 **Simplest version.** <The same three for the least that meets the goal; why not that, if this is more.>
 **Owner decisions touched.** <Which, or "none". Changing one goes to the owner.>
+**Agreed pages and lessons.** <The repo's ADRs, architecture, standards and design pages this falls under, and any it wants to change (no page on the subject: say so). The OpenBrain lessons that apply: ids, or the searches that found none.>
 **Reuse.** <What the other repos do, and the file to reuse, or why not. One line per part.>
 **Edge cases.** <The ones that matter; each gets a test.>
 **Load.** <The real load, named.>

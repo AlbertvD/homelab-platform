@@ -14,6 +14,8 @@ Work down in order and check the whole change; a blocking finding does not end t
 - Is the change within the size the owner approved (tasks, new lines, what keeps running: the "Owner's go" line, not the current "Size")? Count it (`git diff --stat <base>..HEAD`). For one task of a larger design, compare the change with its "Task share", and the total so far plus this change with the approved size. Above either one is a finding.
 - Does the change duplicate code or add code nothing uses? Name the file that already does it.
 - A finding on either needs a concrete case: the lines counted, the file duplicated, the search that found no caller.
+- Does the change follow the repo's ADRs, architecture, standards and design pages? A breach is a finding with the page and line.
+- An approval lists the ADRs, architecture, standards and design pages checked and the lessons used, or says there are none. Without that list it does not count.
 
 ## 2. Does the change work?
 - Did the new test fail on the old code and pass on the new?
