@@ -100,6 +100,35 @@ check "remove: refuses a dirty worktree" 1 "$RC"
 case "$OUT" in *"not clean"*) ok "remove: says why (not clean)";; *) bad "remove: reason missing: $OUT";; esac
 [ -d "$WT/d1" ] && ok "remove: dirty folder kept" || bad "remove: dirty folder removed"
 
+# remove: ignored files would be deleted with the folder, so it stops unless they can be made again
+fresh ign
+printf 'node_modules\ndist/\n.cache/\n*.tsbuildinfo\n__pycache__/\nonly.local\nout/\n.husky/_\n.react-router/\ndist-prerender/\n.temp/\n.branches/\n' > "$REPO/.gitignore"
+git -C "$REPO" add .gitignore; git -C "$REPO" commit -q -m ignore; git -C "$REPO" push -q origin trunk
+run new "$REPO" i1
+mkdir -p "$WT/i1/node_modules/p" "$WT/i1/web/dist" "$WT/i1/.cache" "$WT/i1/__pycache__" "$WT/i1/out/deep"
+touch "$WT/i1/node_modules/p/only.local" "$WT/i1/web/dist/a.js" "$WT/i1/.cache/c" "$WT/i1/__pycache__/m.pyc" "$WT/i1/x.tsbuildinfo"
+mkdir -p "$WT/i1/.husky/_" "$WT/i1/.react-router/types" "$WT/i1/dist-prerender" "$WT/i1/t/supabase/.temp" "$WT/i1/supabase/.branches"
+touch "$WT/i1/.husky/_/h" "$WT/i1/.react-router/types/r.ts" "$WT/i1/dist-prerender/p.html" "$WT/i1/t/supabase/.temp/v" "$WT/i1/supabase/.branches/b"
+echo only-here > "$WT/i1/only.local"; echo only-here > "$WT/i1/out/deep/é report.md"
+run remove "$REPO" i1
+check "remove: refuses when ignored files would be lost" 1 "$RC"
+case "$OUT" in *"ignored files"*"only.local"*) ok "remove: names them";; *) bad "remove: ignored files not named: $OUT";; esac
+case "$OUT" in *"out/deep/é report.md"*) ok "remove: names a file in an ignored folder, spaces and all";; *) bad "remove: nested file not named: $OUT";; esac
+case "$OUT" in *node_modules*|*dist/*|*.cache*|*pycache*|*tsbuildinfo*|*husky*|*react-router*|*dist-prerender*|*supabase*) bad "remove: lists what can be made again: $OUT";; *) ok "remove: does not list what can be made again";; esac
+[ -f "$WT/i1/only.local" ] && ok "remove: the folder and its files are kept" || bad "remove: ignored file deleted"
+rm "$WT/i1/only.local" "$WT/i1/out/deep/é report.md"
+run remove "$REPO" i1
+check "remove: only reproducible ignored files left -> removes" 0 "$RC"
+
+# remove: a setting that hides untracked files from status does not hide them from the check
+fresh hid
+run new "$REPO" h1
+git -C "$REPO" config status.showUntrackedFiles no
+echo only-here > "$WT/h1/untracked.txt"
+run remove "$REPO" h1
+check "remove: refuses an untracked file also with showUntrackedFiles=no" 1 "$RC"
+[ -f "$WT/h1/untracked.txt" ] && ok "remove: the hidden untracked file is kept" || bad "remove: untracked file deleted"
+
 # remove: unknown task, and never the main checkout
 run remove "$REPO" nothere;    check "remove: refuses an unknown task" 1 "$RC"
 # remove: a worktree on the default branch is refused by the default-branch guard itself

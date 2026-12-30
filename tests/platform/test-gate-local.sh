@@ -68,6 +68,7 @@ refused "manual start on a commit that is no longer the default branch's tip" wo
 # what gate.yml's checkout leaves when main has moved since the run's commit: HEAD and origin/main at the tip, GITHUB_SHA older
 git_ "$g" checkout -q main
 refused "manual start whose GITHUB_SHA is older than the checked-out tip (main moved, or a re-run)" workflow_dispatch "$T/ev-dispatch.json" "${M[@]}"
+run_expect "  ...and it says to start a new run, because Re-run is refused again" 2 "start a new run; Re-run keeps the old commit" env GITHUB_EVENT_NAME=workflow_dispatch "${M[@]}" bash "$CHECKS/policy.sh" "$g" --event-file "$T/ev-dispatch.json"
 git_ "$g" update-ref refs/remotes/origin/main "$main_tip"; git_ "$g" checkout -q feature
 # in CI the checked-out commit must be the run's commit, on every event (HEAD is feat_tip here)
 for e in "push push-main" "pull_request pr-main"; do read -r ev f <<<"$e"

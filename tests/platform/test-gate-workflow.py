@@ -123,6 +123,13 @@ for t in ["python3", "git", "curl", "tar", "awk", "mktemp", "readlink"]:
 d = path_without({"sha256sum", "shasum"}); p = run_step(pstep, {"PATH": d}); check("without sha256sum and shasum: exit 2", p.returncode == 2 and "sha256" in (p.stdout + p.stderr))
 d = path_without({"sha256sum"}); p = run_step(pstep, {"PATH": d}); check("shasum alone is enough", p.returncode == 0 or shutil.which("shasum") is None)
 
+print("== docs/gate.md: one check as a step")
+doc = (ROOT / "docs" / "gate.md").read_text()
+part = doc.split("### One check as a step", 1)[1].split("\n#", 1)[0] if "### One check as a step" in doc else ""
+cmd = re.search(r'`bash \.platform/(checks/gate-run\.sh) (\S+) \. --event-file "\$GITHUB_EVENT_PATH"`', part)
+check("it gives the command, with a script and a group that exist", bool(cmd) and (ROOT / cmd[1]).is_file() and cmd[2] in {g for _, _, g in table})
+check("it asks for the full history, or a pull request's policy cannot be read", "fetch-depth: 0" in part)
+
 print("== check-workflow-versions.py")
 spec = importlib.util.spec_from_file_location("cwv", ROOT / "tests" / "platform" / "check-workflow-versions.py")
 cwv = importlib.util.module_from_spec(spec); spec.loader.exec_module(cwv)

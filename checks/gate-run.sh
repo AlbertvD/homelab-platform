@@ -2,10 +2,11 @@
 # What each job of the gate runs: one group of checks, under one policy.
 #
 # Usage: checks/gate-run.sh <small|dberrors|build> <app-dir> --event-file <event.json>
-# The event and its policy are policy.sh's; the policy is read and validated once. The small group first writes the top of the run summary
-# (summary.py). Each check of the group then prints '<check>: off by policy', or runs with --must-run between '::stop-commands::<random token>' and the line
-# that resumes commands, so text from the branch (file names, matched lines) cannot make the runner act on a '::'
-# command. A failed check does not stop the next one. A table of results ends the run, also in the summary.
+# The event and its policy are policy.sh's; the policy is read and validated once. The small group first writes the
+# top of the run summary (summary.py). Each check of the group then prints '<check>: off by policy', or runs with
+# --must-run between '::stop-commands::<random token>' and the line that resumes commands, so text from the branch
+# (file names, matched lines) cannot make the runner act on a '::' command. A failed check does not stop the next one.
+# A table of results ends the run, also in the summary.
 # Exit 0: every check of the group that is on ran and passed. 1: a violation. 2: could not check (2 wins over 1).
 #
 # The whole body is one function called on the last line, which ends in 'exit' (as build.sh): C5 runs repo code, and
