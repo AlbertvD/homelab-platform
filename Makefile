@@ -29,3 +29,4 @@ test-platform: ## Run self-tests for eval scripts and workflows
 	@bash tests/platform/test-rules.sh
 	@python3 tests/platform/test-rules-claims.py
 	@bash tests/platform/test-worktree.sh
+	@bash tests/platform/test-lessons-check.sh

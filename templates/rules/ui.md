@@ -10,3 +10,6 @@ This file is a copy of the platform's rule file: do not edit it here (when `chec
 - The library folder (`components/ui`) is the only place for hand-built controls. Which folder that is, is this repo's policy (`checks.controls.exclude`), not something C7 knows: enforced by C7 only as that config says.
 - Tokens (colours, spacing, radii, fonts) are set once, in one place, and used by name. Not enforced.
 - Keyboard focus is visible on every control. Not enforced.
+- Every view that loads data handles four states: loading, empty, filled and failed. Never a blank page. Not enforced.
+- A failed action tells the user so, in the app's own words. Not enforced.
+- A button that sends something is off while it runs, so tapping twice does not send twice. Not enforced.
