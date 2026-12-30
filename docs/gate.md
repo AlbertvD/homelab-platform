@@ -72,6 +72,17 @@ Rules for the caller side (they are what makes "only a commit that passed can de
   error, the caller job is not `success`.
 - Deploy from the default branch only, on a push or a manual start. A pull request runs the gate and builds nothing.
 
+### One check as a step
+
+A repo that needs only one check can run it as a step of a job it already has, instead of calling `gate.yml`:
+homelab-configs and learning-indonesian run C6 this way. In that job, check out the repo with `fetch-depth: 0` (a pull
+request's policy comes from its base commit), check out this repo at a full commit id into `.platform` with
+`persist-credentials: false`, then run `bash .platform/checks/gate-run.sh dberrors . --event-file "$GITHUB_EVENT_PATH"`.
+Put it before any step that runs the repo's code, which could change `.platform`, and remove `.platform` after it if
+lint or tests would read it. The policy rules below hold as for the gate: a schedule, or a manual start off the default
+branch, is refused, so give the step an `if:` for a job that also runs then. The image job must `needs:` this job.
+A step that an `if:` skips is green, and so is a check the policy turns off.
+
 ### Runner
 
 `runner` is required and is **one label**: letters, digits, `.`, `_`, `-`, starting with a letter or digit. The first
