@@ -107,7 +107,7 @@ print("\x1f".join(["OK", kind, s(repo.get("default_branch")), s(e.get("ref")), s
     WHY="default branch tip: local run"
     if $MANUAL; then
       HEAD_SHA=$(git_ rev-parse --verify -q "HEAD^{commit}")
-      [ "$HEAD_SHA" = "$SHA" ] && [ "${GITHUB_SHA:-}" = "$SHA" ] || check_stop "$ACCEPTS; the commit of this run is not the newest one on $DEFAULT (start it again)"
+      [ "$HEAD_SHA" = "$SHA" ] && [ "${GITHUB_SHA:-}" = "$SHA" ] || check_stop "$ACCEPTS; the commit of this run is not the newest one on $DEFAULT (start a new run; Re-run keeps the old commit)"
       WHY="manual start on $DEFAULT: its tip"
     fi
   fi
