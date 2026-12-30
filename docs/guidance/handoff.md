@@ -35,5 +35,11 @@ One line: `DONE`, `BLOCKED` or `QUESTION`, then the path of the report or review
 - A fresh final review always starts after `/clear`, with the brief, the diff and the round number only.
 - What the next task needs goes in the brief or the log, never only in an agent's memory.
 
+## On the dev box
+- A fresh worktree has no commit hook, in a repo whose hooks come from `bun install`, until you run it there.
+- `/tmp` is 2 GB of memory. Big files and `TMPDIR` for heavy work go under `~/scratch/<task>/`.
+- Run independent parts at the same time; a heavy one (test suite, local database, image build, browser) waits behind the lock.
+- A clean-up `rm` is its own command, where it can be read, not a line hidden in a script.
+
 ## Commits
 Small, message says what and why, ending with `Co-Authored-By: <model name> <noreply@anthropic.com>`. The reviewer does not commit.
