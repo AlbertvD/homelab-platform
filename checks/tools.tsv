@@ -9,6 +9,7 @@
 #   of the hash-pinned lock file for the wheel's dependencies (checks/semgrep-requirements.txt). The lock pins
 #   <name>==<version> and lists the wheel's sha256 among that package's hashes. Install with
 #   '--require-hashes --no-deps --only-binary :all: -r <lock>' (pip or uv), on Python 3.13, linux x86_64 only.
+# actionlint: a dev tool for checking workflows by hand. No check fetches it, and update-tools.sh does not bump it.
 # system rows: check only, installed by the OS. A version starting with >= is a minimum; url, sha256 and path are -.
 #   git: the /usr/bin git (checks/lib/common.sh clean_env) must be at least this version.
 # Format enforced by tests/platform/test-tools.sh. Bump with checks/update-tools.sh.
@@ -23,4 +24,6 @@ supabase	3.7.0	darwin-arm64	https://github.com/supabase/cli/releases/download/v3
 postgres	15.20.0	linux-x64	https://github.com/theseus-rs/postgresql-binaries/releases/download/15.20.0/postgresql-15.20.0-x86_64-unknown-linux-gnu.tar.gz	2eec5422941fc12339d86c18542753a6b3ca6822149b18d036a05717d5f58e26	postgresql-15.20.0-x86_64-unknown-linux-gnu/bin/postgres
 postgres	15.20.0	darwin-arm64	https://github.com/theseus-rs/postgresql-binaries/releases/download/15.20.0/postgresql-15.20.0-aarch64-apple-darwin.tar.gz	b4f28bbbcb5f195df3f84b5ad9ab8ee60d0fab44e60fdf4b1036f0c7e1451a79	postgresql-15.20.0-aarch64-apple-darwin/bin/postgres
 semgrep	1.188.0	pypi-linux-x64	https://files.pythonhosted.org/packages/ed/65/715c17c2935bb772091052a06addcf49988391eaebb6bf3375fb4ad41fe7/semgrep-1.188.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_x86_64.whl	3f735055464fd2d3737b479d4e965d47e93803c59c872678efce552e84c69d9f	checks/semgrep-requirements.txt
+actionlint	1.7.12	linux-x64	https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz	8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8	actionlint
+actionlint	1.7.12	darwin-arm64	https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_arm64.tar.gz	aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f	actionlint
 git	>=2.41	system	-	-	-
