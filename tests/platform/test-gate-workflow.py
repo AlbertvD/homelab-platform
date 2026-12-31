@@ -140,5 +140,8 @@ def findings_for(cond):
     d = Path(tempfile.mkdtemp()); f = d / "safety.yml"; f.write_text(yaml.safe_dump(base)); return list(cwv.check_file(f))
 for cond in ["always()", "${{ !cancelled() }}", "failure()"]:
     check(f"a checkout of the resolved commit may set no status condition: {cond}", any(r == "d" for r, _ in findings_for(cond)), "no finding")
+with tempfile.TemporaryDirectory() as d:
+    f = Path(d) / "w.yml"; f.write_text("jobs: {bare: {runs-on: x}, limited: {runs-on: x, timeout-minutes: 5}, caller: {uses: ./w.yml}}")
+    check("only a job with runs-on and no time limit is refused", [m for _, m in cwv.check_file(f)] == ["job bare has no timeout-minutes"])
 print(f"\ngate-workflow: {PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
