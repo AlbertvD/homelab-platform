@@ -8,7 +8,8 @@ Fails when a file in .github/workflows/:
      version than its own;
   d. uses job.workflow_sha for a checkout without a step that checks the value
      first. That step is run here: it must accept a good value and reject a bad
-     sha or repository. The checkout may set no status condition of its own.
+     sha or repository. The checkout may set no status condition of its own;
+  e. has a job on a runner without timeout-minutes (GitHub's default is 6 hours).
 
 Not covered: other ways to fetch main, such as git clone or curl in a script, a
 step that uses an action from this repo, or a checkout that names the repo or
@@ -89,6 +90,8 @@ def check_file(path):
         uses = str(job.get("uses", ""))
         if uses.lower().startswith(f"{REPO}/.github/workflows/".lower()):
             yield "c", f"job {job_name} calls {uses}"
+        if "runs-on" in job and not job.get("timeout-minutes"):
+            yield "e", f"job {job_name} has no timeout-minutes"
 
         checked = False
         for step in job.get("steps") or []:
@@ -130,8 +133,8 @@ def main():
 
     if failures:
         sys.exit(f"\nWorkflow version check FAILED: {failures} finding(s).")
-    print(f"PASS: {len(files)} workflows: no ls-remote, no call by full name, and each checkout "
-          "of this repo by actions/checkout uses a checked own commit, apart from the listed "
+    print(f"PASS: {len(files)} workflows: no ls-remote, no call by full name, a time limit on every job "
+          "with runs-on, and each checkout of this repo by actions/checkout uses a checked own commit, apart from the listed "
           "exceptions. Other ways to fetch main are not covered.")
 
 
